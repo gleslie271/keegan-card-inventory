@@ -142,6 +142,7 @@ input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px s
 .stepper { display: grid; grid-template-columns: 44px 1fr 44px; gap: 6px; }
 .stepper button { border: 1px solid var(--line); background: var(--surface); border-radius: 10px; font-size: 20px; cursor: pointer; }
 .stepper input { text-align: center; }
+tr.total td { border-top: 2px solid var(--line); }
 .linkbtn { border: 0; background: none; padding: 0; color: var(--fg); font: inherit; text-decoration: underline; cursor: pointer; }
 .disclose { border: 0; background: none; color: var(--muted); font: 600 13px/1 var(--font-body); padding: 6px 0; cursor: pointer; justify-self: start; }
 .details { display: grid; gap: 10px; border-top: 1px solid var(--line); padding-top: 10px; }
@@ -188,7 +189,8 @@ body[data-view="stock"] main .wrap, body[data-view="stock"] header.top .wrap { m
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 td, th { padding: 8px 6px; border-bottom: 1px solid var(--line); text-align: left; }
 th { font-size: 12px; color: var(--muted); font-weight: 600; }
-td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; }
+td.n, th.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 480px) { .tablewrap table { font-size: 12.5px; } .tablewrap td, .tablewrap th { padding-left: 4px; padding-right: 4px; } }
 .tablewrap { overflow-x: auto; }
 
 nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; background: var(--surface); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom, 0px); }
@@ -430,7 +432,7 @@ var DAY = 86400000;
 
 /* ---------- storage ---------- */
 function blank() {
-  return { settings: { buyPct: 70, zhPct: 30, eurUsd: 1.09, eurUsdDate: "", event: "", show: null, lang: "ja" }, items: {}, tx: [], myPrices: {}, shows: [], twins: {} };
+  return { settings: { buyPct: 70, zhPct: 30, eurUsd: 1.09, eurUsdDate: "", event: "", show: null, lang: "ja" }, items: {}, tx: [], myPrices: {}, shows: [], twins: {}, events: [] };
 }
 function load() {
   try {
@@ -439,7 +441,7 @@ function load() {
       var s = JSON.parse(raw);
       var b = blank();
       s.settings = Object.assign(b.settings, s.settings || {});
-      s.items = s.items || {}; s.tx = s.tx || []; s.myPrices = s.myPrices || {}; s.shows = s.shows || []; s.twins = s.twins || {};
+      s.items = s.items || {}; s.tx = s.tx || []; s.myPrices = s.myPrices || {}; s.shows = s.shows || []; s.twins = s.twins || {}; s.events = s.events || [];
       return s;
     }
   } catch (e) {}
@@ -856,15 +858,19 @@ function openManual(pre, preselect) {
     '<div class="grid2"><label class="f">Set code<input type="text" id="manSet" value="' + esc(pre.setId || "") + '"></label>' +
     '<label class="f">Number<input type="text" id="manNum" value="' + esc(pre.localId || "") + '"></label></div>' +
     '<label class="f">Language<select id="manLang">' + Object.keys(LANGS).map(function (k) { return '<option value="' + k + '"' + (k === pre.lang ? " selected" : "") + ">" + esc(LANGS[k].label) + "</option>"; }).join("") + "</select></label>" +
+    '<label class="f">What is it?<select id="manType"><option value="single">Single card</option><option value="graded">Graded card (slab)</option><option value="sealed">Sealed product (box, pack, tin…)</option></select></label>' +
     '<button class="btn primary" type="submit">Continue</button></form>';
   $("manForm").addEventListener("submit", function (e) {
     e.preventDefault();
     var name = $("manName").value.trim(), set = $("manSet").value.trim(), n = normNum($("manNum").value);
     if (!name) { $("manName").focus(); return; }
+    var ty = $("manType").value;
+    if (ty === "graded") preselect = Object.assign({}, preselect, { cond: "PSA 10" });
     var model = {
+      type: ty === "sealed" ? "sealed" : undefined,
       lang: $("manLang").value, cardId: "manual:" + (set || "?") + "-" + (n || "?") + ":" + name.toLowerCase(),
       name: toEnglishName(name) || name, localName: toEnglishName(name) ? name : "", setId: set, setName: "", localId: n, official: "", rarity: "", image: "", dexId: null, manual: true,
-      variants: [{ id: "normal", label: "Normal", price: null }, { id: "holo", label: "Holo", price: null }, { id: "reverse", label: "Reverse holo", price: null }]
+      variants: ty === "sealed" ? [{ id: "sealed", label: "Sealed product", price: null }] : [{ id: "normal", label: "Normal", price: null }, { id: "holo", label: "Holo", price: null }, { id: "reverse", label: "Reverse holo", price: null }]
     };
     openCard(model, preselect);
   });
@@ -882,7 +888,7 @@ function openCard(model, preselect) {
     var priced = model.variants.findIndex(function (v) { return v.price; });
     vIdx = stocked >= 0 ? stocked : (priced >= 0 ? priced : 0);
   }
-  current = { model: model, variantIdx: vIdx, cond: (preselect && preselect.cond) || "NM", qty: 1, dirty: { buy: false, sell: false } };
+  current = { model: model, variantIdx: vIdx, cond: model.type === "sealed" ? "Sealed" : (preselect && preselect.cond) || "NM", qty: 1, dirty: { buy: false, sell: false } };
   if (pendingScanPhoto) {
     current.photoId = pendingScanPhoto.id; pendingScanPhoto = null; pendingThumb = ""; scanStatus("");
     Object.keys(S.items).forEach(function (k) { if (S.items[k].cardId === model.cardId) S.items[k].photo = current.photoId; });
@@ -916,12 +922,24 @@ function renderCard() {
     "</div></div>" +
     '<div class="grid2">' +
     '<label class="f">Version<select id="cVariant">' + m.variants.map(function (x, i) { return '<option value="' + i + '"' + (i === current.variantIdx ? " selected" : "") + ">" + esc(x.label) + "</option>"; }).join("") + "</select></label>" +
-    '<label class="f">Condition<select id="cCond">' + CONDITIONS.map(function (c) { return '<option' + (c === current.cond ? " selected" : "") + ">" + c + "</option>"; }).join("") + "</select></label>" +
+    (m.type === "sealed" ? '<label class="f">Condition<select id="cCond" disabled><option>Sealed</option></select></label>'
+      : '<label class="f">Condition<select id="cCond">' + CONDITIONS.map(function (c) { return '<option' + (c === current.cond ? " selected" : "") + ">" + c + "</option>"; }).join("") +
+        '<option value="__graded"' + (condType(current.cond) === "graded" ? " selected" : "") + ">Graded…</option></select></label>") +
+    (condType(current.cond) === "graded" ? '<label class="f" style="grid-column:1/-1">Grade (company and grade)<input type="text" id="cGrade" placeholder="e.g. PSA 10" value="' + esc(current.cond) + '"></label>' : "") +
     "</div></div>" +
     '<div class="panel" id="pricePanel"></div>';
   $("result").innerHTML = html;
   $("cVariant").addEventListener("change", function () { current.variantIdx = +this.value; current.dirty = { buy: false, sell: false }; renderPrice(); });
-  $("cCond").addEventListener("change", function () { current.cond = this.value; renderPrice(); });
+  $("cCond").addEventListener("change", function () {
+    var was = condType(current.cond);
+    current.cond = this.value === "__graded" ? (current.lastGrade || "PSA 10") : this.value;
+    if (condType(current.cond) !== was) renderCard(); else renderPrice();
+  });
+  if ($("cGrade")) $("cGrade").addEventListener("change", function () {
+    var g = this.value.trim().replace(/^[a-z]+/i, function (w) { return w.toUpperCase(); }) || "Graded";
+    if (CONDITIONS.indexOf(g) >= 0 || g === "Sealed") g = "Graded " + g;
+    current.cond = current.lastGrade = g; this.value = g; renderPrice();
+  });
   $("cPhotoBtn").addEventListener("click", function () { $("photoFile").click(); });
   fillPhotos($("result"));
   renderPrice();
@@ -1090,7 +1108,7 @@ function ensureItem() {
   var it = S.items[key];
   if (!it) {
     it = S.items[key] = { key: key, lang: m.lang, cardId: m.cardId, name: m.name, localName: m.localName || "", setId: m.setId, setName: m.setName, localId: m.localId, official: m.official,
-      image: m.image, photo: current.photoId || photoFor(m) || "", manual: !!m.manual, variantId: v.id, variantLabel: v.label, cond: current.cond, qty: 0, cost: 0, firstIn: null, lastIn: null, market: null };
+      image: m.image, photo: current.photoId || photoFor(m) || "", manual: !!m.manual, type: m.type === "sealed" ? "sealed" : condType(current.cond), variantId: v.id, variantLabel: v.label, cond: current.cond, qty: 0, cost: 0, firstIn: null, lastIn: null, market: null };
   }
   if (current.photoId && it.photo !== current.photoId) it.photo = current.photoId;
   return it;
@@ -1098,7 +1116,7 @@ function ensureItem() {
 
 function record(type, unit) {
   var q = current.qty, it = ensureItem(), before = snapshotOf(it), now = Date.now(), mk = effMarket();
-  var tx = { id: uid(), ts: now, type: type, key: it.key, name: it.name, localName: it.localName || "", lang: it.lang, setId: it.setId, localId: it.localId, variantLabel: it.variantLabel, cond: it.cond,
+  var tx = { id: uid(), ts: now, type: type, ptype: itemType(it), key: it.key, name: it.name, localName: it.localName || "", lang: it.lang, setId: it.setId, localId: it.localId, variantLabel: it.variantLabel, cond: it.cond,
     qty: q, unit: unit, market: mk.usd, event: S.settings.event || "", showId: S.settings.show ? S.settings.show.id : "", before: before };
   if (type === "buy") {
     if (it.qty <= 0) it.firstIn = now;
@@ -1190,7 +1208,7 @@ function openItem(it) {
   $("setInput").value = it.setId; $("numInput").value = it.localId;
   var pre = { variantId: it.variantId, cond: it.cond };
   if (it.manual) {
-    var model = { lang: it.lang, cardId: it.cardId, name: it.name, localName: it.localName || "", setId: it.setId, setName: it.setName || "", localId: it.localId, official: "", rarity: "", image: "", dexId: null, manual: true,
+    var model = { type: it.type === "sealed" ? "sealed" : undefined, lang: it.lang, cardId: it.cardId, name: it.name, localName: it.localName || "", setId: it.setId, setName: it.setName || "", localId: it.localId, official: "", rarity: "", image: "", dexId: null, manual: true,
       variants: [{ id: "normal", label: "Normal", price: null }, { id: "holo", label: "Holo", price: null }, { id: "reverse", label: "Reverse holo", price: null }] };
     if (!model.variants.some(function (v) { return v.id === it.variantId; })) model.variants.push({ id: it.variantId, label: it.variantLabel, price: null });
     openCard(model, pre);
@@ -1241,38 +1259,194 @@ function statsHTML(r) {
     '<div class="stat"><div class="v">' + (r.revenue ? Math.round(r.profit / r.revenue * 100) + "%" : "–") + '</div><div class="k">Margin on sales</div></div></div>';
 }
 var reportEvent = null;
+/* ---------- product types, show costs, back-office reports ---------- */
+var TYPE_LABEL = { single: "Singles", graded: "Graded", sealed: "Sealed" };
+function condType(cond) { return cond === "Sealed" ? "sealed" : CONDITIONS.indexOf(cond) >= 0 ? "single" : "graded"; }
+function itemType(it) { return it.type || condType(it.cond); }
+function txType(t) { return t.ptype || (S.items[t.key] && itemType(S.items[t.key])) || condType(t.cond); }
+var EXP_KINDS = [["table", "Table fee"], ["travel", "Travel"], ["supplies", "Supplies"], ["other", "Other"]];
+function expTotal(e) { e = e || {}; return EXP_KINDS.reduce(function (a, k) { return a + (+e[k[0]] || 0); }, 0); }
+function expInputs(prefix, e) {
+  e = e || {};
+  return '<div class="grid2">' + EXP_KINDS.map(function (k) {
+    return '<label class="f">' + k[1] + '<div class="money"><input type="text" inputmode="decimal" id="' + prefix + k[0] + '" placeholder="0.00" value="' + (e[k[0]] ? (+e[k[0]]).toFixed(2) : "") + '"></div></label>';
+  }).join("") + "</div>";
+}
+function readExp(prefix) { var e = {}; EXP_KINDS.forEach(function (k) { var n = num($(prefix + k[0]).value); if (n) e[k[0]] = Math.round(n * 100) / 100; }); return e; }
+function pnl(txs, exp, ms) { // profit and loss for a show
+  var r = summarize(txs), costs = expTotal(exp), net = r.profit - costs;
+  return { r: r, costs: costs, net: net, hours: ms ? ms / 3600000 : 0 };
+}
+function pctOf(a, b) { return b ? Math.round(a / b * 100) : null; }
+function showRecFor(name) {
+  return (S.shows || []).filter(function (x) { return x.name === name; })[0] || (S.settings.show && S.settings.show.name === name ? S.settings.show : null);
+}
+function finishedShows() { return (S.shows || []).filter(function (x) { return x.end; }).sort(function (a, b) { return b.end - a.end; }); }
+// Averages from the last five finished shows, used for the forecast.
+function showAverages() {
+  var list = finishedShows().slice(0, 5);
+  if (!list.length) return null;
+  var a = { n: list.length, sales: 0, gross: 0, spent: 0, extra: 0, hours: 0 };
+  list.forEach(function (sh) {
+    var r = summarize(showTx(sh)), e = sh.expenses || {};
+    a.sales += r.revenue; a.gross += r.profit; a.spent += r.spent; a.extra += (+e.supplies || 0) + (+e.other || 0); a.hours += (sh.end - sh.start) / 3600000;
+  });
+  ["sales", "gross", "spent", "extra", "hours"].forEach(function (k) { a[k] /= list.length; });
+  return a;
+}
+function forecastFor(ev, avg) {
+  var k = avg && ev.hours && avg.hours >= 0.5 ? ev.hours / avg.hours : 1;
+  var f = { sales: avg ? avg.sales * k : null, gross: avg ? avg.gross * k : null, buying: avg ? avg.spent * k : null, extra: avg ? avg.extra : 0 };
+  f.costs = (+ev.tableFee || 0) + (+ev.travel || 0) + f.extra;
+  f.net = f.gross != null ? f.gross - f.costs : null;
+  f.cash = (f.buying || 0) + f.costs;
+  return f;
+}
+function upcomingEvents(daysAhead) {
+  var today = localDay(Date.now()), until = localDay(Date.now() + daysAhead * DAY);
+  // A show he already ran (same name, same day) is no longer upcoming.
+  var ran = (S.shows || []).filter(function (x) { return x.end; }).map(function (x) { return x.name + "|" + localDay(x.start || x.end); });
+  return (S.events || []).filter(function (e) { return e.date >= today && e.date <= until && ran.indexOf(e.name + "|" + e.date) < 0; }).sort(function (a, b) { return a.date < b.date ? -1 : 1; });
+}
+function dayLabel(d) { var p = d.split("-"); return new Date(+p[0], +p[1] - 1, +p[2]).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }); }
+function tableHTML(head, rows, numericFrom) {
+  return '<div class="tablewrap"><table><thead><tr>' + head.map(function (h, i) { return "<th" + (i >= numericFrom ? ' class="n"' : "") + ">" + h + "</th>"; }).join("") + "</tr></thead><tbody>" +
+    rows.map(function (r) { return "<tr" + (r.cls ? ' class="' + r.cls + '"' : "") + ">" + r.cells.map(function (c, i) { return "<td" + (i >= numericFrom ? ' class="n"' : "") + ">" + c + "</td>"; }).join("") + "</tr>"; }).join("") + "</tbody></table></div>";
+}
+function marginRows(groups) {
+  return Object.keys(groups).map(function (k) {
+    var g = groups[k];
+    return { cells: [esc(k), g.sold, money(g.revenue), money(g.cost), '<span class="' + (g.profit >= 0 ? "pos" : "neg") + '">' + money(g.profit) + "</span>", g.revenue ? pctOf(g.profit, g.revenue) + "%" : "–", g.cost ? money(g.profit / g.cost) : "–"] };
+  });
+}
+function groupSales(txs, keyFn) {
+  var groups = {};
+  txs.forEach(function (t) {
+    if (t.type !== "sell") return;
+    var k = keyFn(t), g = groups[k] || (groups[k] = { sold: 0, revenue: 0, cost: 0, profit: 0 });
+    g.sold += t.qty; g.revenue += t.unit * t.qty; g.cost += t.costBasis || 0; g.profit += t.profit || 0;
+  });
+  return groups;
+}
+var reportUi = { editCosts: false, addEvent: false, marginRange: "all" };
 function renderReports() {
   var today = new Date(); today.setHours(0, 0, 0, 0);
   var todayTx = S.tx.filter(function (t) { return t.ts >= today.getTime(); });
   var events = [];
   S.tx.forEach(function (t) { var e = t.event || "(no show set)"; if (events.indexOf(e) < 0) events.push(e); });
+  (S.shows || []).forEach(function (x) { if (events.indexOf(x.name) < 0) events.push(x.name); });
   events.reverse();
   if (reportEvent == null || events.indexOf(reportEvent) < 0) reportEvent = events[0] || null;
 
   var items = Object.keys(S.items).map(function (k) { return S.items[k]; }).filter(function (it) { return it.qty > 0; });
-  var stockCost = 0, stockMkt = 0;
-  items.forEach(function (it) { stockCost += it.cost; if (it.market != null) stockMkt += it.market * it.qty; });
   var oldest = items.filter(function (it) { return it.firstIn; }).sort(function (a, b) { return a.firstIn - b.firstIn; }).slice(0, 10);
 
   var html = '<h2>Reports</h2>';
   html += '<div class="panel"><h3>Today</h3>' + statsHTML(summarize(todayTx)) + "</div>";
-  html += '<div class="panel"><h3>By show</h3>';
+
+  /* 1. profit and loss by show */
+  html += '<div class="panel"><h3>Show profit and loss</h3>';
   if (events.length) {
     html += '<select id="repEvent" aria-label="Pick a show">' + events.map(function (e) { return "<option" + (e === reportEvent ? " selected" : "") + ">" + esc(e) + "</option>"; }).join("") + "</select>";
-    var repTx = S.tx.filter(function (t) { return (t.event || "(no show set)") === reportEvent; }), repR = summarize(repTx);
-    var shRec = (S.shows || []).filter(function (x) { return x.name === reportEvent; })[0] || (S.settings.show && S.settings.show.name === reportEvent ? S.settings.show : null);
-    if (shRec) {
-      var shDur = (shRec.end || Date.now()) - shRec.start;
-      html += '<div class="small muted" style="margin:8px 0">' + dateLabel(shRec.start) + " · " + timeLabel(shRec.start) + "–" + (shRec.end ? timeLabel(shRec.end) : "still running") +
-        " · <b>" + durLabel(shDur) + " worked</b>" + (perHour(repR.profit, shDur) ? " · profit " + perHour(repR.profit, shDur) : "") + "</div>";
-    }
-    html += statsHTML(repR);
+    var repTx = S.tx.filter(function (t) { return (t.event || "(no show set)") === reportEvent; });
+    var shRec = showRecFor(reportEvent), exp = (shRec && shRec.expenses) || {};
+    var dur = shRec ? (shRec.end || Date.now()) - shRec.start : 0, P = pnl(repTx, exp, dur);
+    if (shRec) html += '<div class="small muted" style="margin:8px 0">' + dateLabel(shRec.start) + " · " + timeLabel(shRec.start) + "–" + (shRec.end ? timeLabel(shRec.end) : "still running") + " · " + durLabel(dur) + " worked</div>";
+    var rows = [
+      { cells: ["Sales (" + P.r.sold + " cards)", money(P.r.revenue)] },
+      { cells: ["Cost of the cards sold", "−" + money(P.r.cost)] },
+      { cells: ["<b>Profit on cards</b>", "<b>" + money(P.r.profit) + "</b>"] }
+    ];
+    EXP_KINDS.forEach(function (k) { if (+exp[k[0]]) rows.push({ cells: [k[1], "−" + money(+exp[k[0]])] }); });
+    if (!P.costs) rows.push({ cells: ['<span class="muted">Show costs</span>', '<span class="muted">none entered</span>'] });
+    rows.push({ cls: "total", cells: ["<b>Net profit</b>", '<b class="' + (P.net >= 0 ? "pos" : "neg") + '">' + money(P.net) + "</b>"] });
+    if (P.hours >= 0.25) rows.push({ cells: ["Net profit per hour", money(P.net / P.hours)] });
+    html += tableHTML(["", ""], rows, 1);
+    html += '<div class="small muted">Also bought ' + P.r.bought + " cards for " + money(P.r.spent) + ". That's stock, so it counts as a cost only when those cards sell.</div>";
+    if (reportUi.editCosts) html += '<div style="display:grid;gap:8px">' + expInputs("repExp_", exp) + '<div class="row"><button class="btn" type="button" id="repCostsCancel">Cancel</button><button class="btn primary" type="button" id="repCostsSave">Save costs</button></div></div>';
+    else if (reportEvent !== "(no show set)") html += '<button class="btn small" type="button" id="repCostsEdit">' + (P.costs ? "Edit show costs" : "Add table fee, travel, supplies") + "</button>";
   } else html += '<div class="notice">Tap Start show on the Look up screen, and buys and sales get grouped by show here.</div>';
   html += "</div>";
+
+  /* 2. margins by product type and language */
+  var since = reportUi.marginRange === "90" ? Date.now() - 90 * DAY : reportUi.marginRange === "30" ? Date.now() - 30 * DAY : 0;
+  var mTx = S.tx.filter(function (t) { return t.ts >= since; });
+  var byType = groupSales(mTx, function (t) { return TYPE_LABEL[txType(t)]; });
+  var byLang = groupSales(mTx, function (t) { return (LANGS[t.lang] || { label: t.lang }).label.replace(/ \(.+\)/, ""); });
+  var head = ["", "Sold", "Sales", "Cost", "Profit", "Margin", "Per $1"];
+  html += '<div class="panel"><h3>What makes the most money</h3>' +
+    '<select id="repRange" aria-label="Time range"><option value="all"' + (reportUi.marginRange === "all" ? " selected" : "") + '>All time</option><option value="90"' + (reportUi.marginRange === "90" ? " selected" : "") + '>Last 90 days</option><option value="30"' + (reportUi.marginRange === "30" ? " selected" : "") + ">Last 30 days</option></select>";
+  if (Object.keys(byType).length) {
+    html += '<div class="small"><b>By product type</b></div>' + tableHTML(head, marginRows(byType), 1) +
+      '<div class="small"><b>By language</b></div>' + tableHTML(head, marginRows(byLang), 1) +
+      '<div class="small muted">Margin is profit as a share of the sale price. "Per $1" is the profit made for every dollar the cards cost him.</div>';
+  } else html += '<div class="notice">No sales in this period yet.</div>';
+  html += "</div>";
+
+  /* 3. pricing check */
+  var pSince = Date.now() - 60 * DAY, tolBuy = S.settings.buyPct + 5;
+  var buys = S.tx.filter(function (t) { return t.type === "buy" && t.ts >= pSince && t.market > 0; });
+  var sells = S.tx.filter(function (t) { return t.type === "sell" && t.ts >= pSince && t.market > 0; });
+  function avgPct(list) { var paid = 0, mk = 0; list.forEach(function (t) { paid += t.unit * t.qty; mk += t.market * t.qty; }); return mk ? Math.round(paid / mk * 100) : null; }
+  var over = buys.filter(function (t) { return t.unit / t.market * 100 > tolBuy; }), under = sells.filter(function (t) { return t.unit / t.market * 100 < 90; });
+  var overAmt = over.reduce(function (a, t) { return a + (t.unit - t.market * S.settings.buyPct / 100) * t.qty; }, 0);
+  var underAmt = under.reduce(function (a, t) { return a + (t.market - t.unit) * t.qty; }, 0);
+  html += '<div class="panel"><h3>Pricing check (last 60 days)</h3>';
+  if (buys.length || sells.length) {
+    html += '<div class="stats">' +
+      '<div class="stat"><div class="v">' + (avgPct(buys) != null ? avgPct(buys) + "%" : "–") + '</div><div class="k">Paid on average, as % of market (target ' + S.settings.buyPct + "%)</div></div>" +
+      '<div class="stat"><div class="v">' + (avgPct(sells) != null ? avgPct(sells) + "%" : "–") + '</div><div class="k">Sold on average, as % of market</div></div>' +
+      '<div class="stat"><div class="v ' + (over.length ? "neg" : "") + '">' + over.length + '</div><div class="k">Buys above ' + tolBuy + "% of market" + (over.length ? " (" + money(overAmt) + " over target)" : "") + "</div></div>" +
+      '<div class="stat"><div class="v ' + (under.length ? "neg" : "") + '">' + under.length + '</div><div class="k">Sales under 90% of market' + (under.length ? " (" + money(underAmt) + " below)" : "") + "</div></div></div>";
+    var flagged = over.concat(under).sort(function (a, b) { return b.ts - a.ts; }).slice(0, 12);
+    if (flagged.length) html += tableHTML(["Card", "", "Price", "Market", "%"], flagged.map(function (t) {
+      return { cells: [esc(t.name) + ' <span class="small muted">' + new Date(t.ts).toLocaleDateString(undefined, { month: "short", day: "numeric" }) + " " + esc(t.cond) + "</span>", t.type === "buy" ? "Bought" : "Sold", money(t.unit), money(t.market), '<span class="neg">' + pctOf(t.unit, t.market) + "%</span>"] };
+    }), 2);
+    else html += '<div class="small muted">Nothing flagged. Buys stayed within ' + tolBuy + "% of market and sales at 90% or more.</div>";
+    html += '<div class="small muted">Market is the price the app showed when the card was rung up. Graded cards are compared with the raw card price, so they may show up here even when the price was fair.</div>';
+  } else html += '<div class="notice">No buys or sales with a market price in the last 60 days.</div>';
+  html += "</div>";
+
+  /* 4. forecast */
+  var avg = showAverages(), next = upcomingEvents(90), month = upcomingEvents(31);
+  html += '<div class="panel"><h3>Upcoming shows and forecast</h3>';
+  if (avg) html += '<div class="small muted">Based on the last ' + avg.n + " finished show" + (avg.n > 1 ? "s" : "") + ": about " + money(avg.sales) + " in sales, " + money(avg.gross) + " profit on cards and " + money(avg.spent) + " spent buying per show" + (avg.hours >= 0.1 ? ", over " + avg.hours.toFixed(1) + " hours" : "") + ".</div>";
+  else html += '<div class="small muted">The forecast fills in after the first finished show (Start show, then End show). Until then it shows only the costs you enter.</div>';
+  if (month.length) {
+    var tot = { sales: 0, net: 0, cash: 0, costs: 0 };
+    month.forEach(function (ev) { var f = forecastFor(ev, avg); tot.sales += f.sales || 0; tot.net += f.net || 0; tot.cash += f.cash; tot.costs += f.costs; });
+    html += '<div class="stats">' +
+      (avg ? '<div class="stat"><div class="v">' + money(tot.sales) + '</div><div class="k">Expected sales, next 31 days (' + month.length + " show" + (month.length > 1 ? "s" : "") + ")</div></div>" +
+        '<div class="stat"><div class="v ' + (tot.net >= 0 ? "pos" : "neg") + '">' + money(tot.net) + '</div><div class="k">Expected net profit</div></div>' : "") +
+      '<div class="stat"><div class="v">' + money(tot.costs) + '</div><div class="k">Table fees, travel and other costs</div></div>' +
+      '<div class="stat"><div class="v">' + money(tot.cash) + '</div><div class="k">Cash needed (buying budget plus costs)</div></div></div>';
+  }
+  if (next.length) html += tableHTML(["Show", "Sales", "Net", "Cash"], next.map(function (ev) {
+    var f = forecastFor(ev, avg);
+    return { cells: ["<b>" + esc(ev.name) + '</b> <span class="small muted">' + dayLabel(ev.date) + (ev.hours ? " · " + ev.hours + " hr" : "") + " · fee " + money(+ev.tableFee || 0) + (+ev.travel ? " · travel " + money(+ev.travel) : "") +
+      '</span> <button type="button" class="linkbtn small" data-delev="' + esc(ev.id) + '">remove</button>', f.sales != null ? money(f.sales) : "–", f.net != null ? money(f.net) : "–", money(f.cash)] };
+  }), 1);
+  else html += '<div class="notice">No upcoming shows added.</div>';
+  if (reportUi.addEvent) {
+    html += '<div style="display:grid;gap:8px"><div class="grid2"><label class="f" style="grid-column:1/-1">Show name<input type="text" id="evName" maxlength="60" placeholder="e.g. Dallas Card Show"></label>' +
+      '<label class="f">Date<input type="date" id="evDate" value="' + localDay(Date.now() + 7 * DAY) + '"></label>' +
+      '<label class="f">Hours (optional)<input type="number" id="evHours" min="0" step="0.5" placeholder="e.g. 6"></label>' +
+      '<label class="f">Table fee<div class="money"><input type="text" inputmode="decimal" id="evFee" placeholder="0.00"></div></label>' +
+      '<label class="f">Travel<div class="money"><input type="text" inputmode="decimal" id="evTravel" placeholder="0.00"></div></label></div>' +
+      '<div class="row"><button class="btn" type="button" id="evCancel">Cancel</button><button class="btn primary" type="button" id="evSave">Add show</button></div></div>';
+  } else html += '<button class="btn small" type="button" id="evAdd">Add an upcoming show</button>';
+  html += '<div class="small muted">Cash needed is what he typically spends buying cards at a show plus the costs. Sales come back in as the day goes on, so this is the most he should need on hand.</div>';
+  html += "</div>";
+
+  /* 5. inventory */
+  var byT = {};
+  items.forEach(function (it) { var k = TYPE_LABEL[itemType(it)], g = byT[k] || (byT[k] = { qty: 0, cost: 0, mkt: 0, unpriced: 0 }); g.qty += it.qty; g.cost += it.cost; if (it.market != null) g.mkt += it.market * it.qty; else g.unpriced += it.qty; });
+  var invRows = Object.keys(byT).map(function (k) { var g = byT[k]; return { cells: [k, g.qty, money(g.cost), money(g.mkt) + (g.unpriced ? ' <span class="small muted">(' + g.unpriced + " unpriced)</span>" : ""), g.cost ? pctOf(g.mkt - g.cost, g.cost) + "%" : "–"] }; });
+  var tc = items.reduce(function (a, it) { return a + it.cost; }, 0), tm = items.reduce(function (a, it) { return a + (it.market != null ? it.market * it.qty : 0); }, 0), tq = items.reduce(function (a, it) { return a + it.qty; }, 0);
+  if (invRows.length > 1) invRows.push({ cls: "total", cells: ["<b>Total</b>", tq, money(tc), money(tm), tc ? pctOf(tm - tc, tc) + "%" : "–"] });
+  html += '<div class="panel"><h3>Stock on hand</h3>' + (invRows.length ? tableHTML(["", "Qty", "Paid", "Market", "Upside"], invRows, 1) +
+    '<div class="small muted">Market is the last price looked up for each card. The full list with cost and market value per card is in Settings → Download spreadsheet.</div>' : '<div class="notice">Nothing in stock yet.</div>') + "</div>";
   html += '<div class="panel"><h3>All time</h3>' + statsHTML(summarize(S.tx)) + "</div>";
-  html += '<div class="panel"><h3>Stock on hand</h3><div class="stats">' +
-    '<div class="stat"><div class="v">' + money(stockCost) + '</div><div class="k">Paid for current stock</div></div>' +
-    '<div class="stat"><div class="v">' + money(stockMkt) + '</div><div class="k">Market value (last looked up)</div></div></div></div>';
   html += '<div class="panel"><h3>Sitting longest</h3>';
   if (oldest.length) {
     html += '<div class="tablewrap"><table><thead><tr><th>Card</th><th class="n">Days</th><th class="n">Qty</th><th class="n">Cost</th></tr></thead><tbody>';
@@ -1281,7 +1455,33 @@ function renderReports() {
   } else html += '<div class="notice">Nothing in stock yet.</div>';
   html += "</div>";
   $("reportsBody").innerHTML = html;
-  if ($("repEvent")) $("repEvent").addEventListener("change", function () { reportEvent = this.value; renderReports(); });
+
+  function on(id, fn) { if ($(id)) $(id).addEventListener("click", fn); }
+  if ($("repEvent")) $("repEvent").addEventListener("change", function () { reportEvent = this.value; reportUi.editCosts = false; renderReports(); });
+  if ($("repRange")) $("repRange").addEventListener("change", function () { reportUi.marginRange = this.value; renderReports(); });
+  on("repCostsEdit", function () { reportUi.editCosts = true; renderReports(); });
+  on("repCostsCancel", function () { reportUi.editCosts = false; renderReports(); });
+  on("repCostsSave", function () {
+    var e = readExp("repExp_"), rec = showRecFor(reportEvent);
+    if (!rec) { // a show from before Start/End existed: make a record for it from its buys and sales
+      var ts = S.tx.filter(function (t) { return t.event === reportEvent; }).map(function (t) { return t.ts; });
+      rec = { id: uid(), name: reportEvent, start: Math.min.apply(null, ts), end: Math.max.apply(null, ts) };
+      S.shows = S.shows || []; S.shows.push(rec);
+    }
+    rec.expenses = e; reportUi.editCosts = false; save(); renderReports(); toast("Show costs saved.");
+  });
+  on("evAdd", function () { reportUi.addEvent = true; renderReports(); $("evName").focus(); });
+  on("evCancel", function () { reportUi.addEvent = false; renderReports(); });
+  on("evSave", function () {
+    var name = $("evName").value.trim(), date = $("evDate").value;
+    if (!name || !date) { toast("Give the show a name and a date."); return; }
+    S.events = S.events || [];
+    S.events.push({ id: uid(), name: name, date: date, hours: num($("evHours").value) || null, tableFee: num($("evFee").value) || 0, travel: num($("evTravel").value) || 0 });
+    reportUi.addEvent = false; save(); renderReports(); toast("Added " + name + ".");
+  });
+  $("reportsBody").querySelectorAll("[data-delev]").forEach(function (b) { b.addEventListener("click", function () {
+    S.events = S.events.filter(function (e) { return e.id !== b.getAttribute("data-delev"); }); save(); renderReports();
+  }); });
 }
 
 /* ---------- shows: start, end, and the list saved at the end ---------- */
@@ -1371,31 +1571,40 @@ function xlsxFile(name, sheets) { // sheets: [{name, rows, widths}]
 }
 function xlMoney(n) { return n == null || isNaN(n) ? null : { v: Math.round(n * 100) / 100, t: "money" }; }
 function txSheet(txs) {
-  var rows = [["Date and time", "Show", "Type", "Card", "Printed name", "Language", "Set", "Number", "Version", "Condition", "Qty", "Price each", "Total", "Market each", "Cost of cards sold", "Profit"]];
+  var rows = [["Date and time", "Show", "Buy or sell", "Product type", "Card", "Printed name", "Language", "Set", "Number", "Version", "Condition", "Qty", "Price each", "Total", "Market each", "Cost of cards sold", "Profit"]];
   txs.slice().sort(function (a, b) { return a.ts - b.ts; }).forEach(function (t) {
-    rows.push([{ v: t.ts, t: "date" }, t.event || "", t.type === "buy" ? "Buy" : "Sell", t.name, t.localName || "", (LANGS[t.lang] || {}).label || t.lang, t.setId, t.localId, t.variantLabel, t.cond,
+    rows.push([{ v: t.ts, t: "date" }, t.event || "", t.type === "buy" ? "Buy" : "Sell", TYPE_LABEL[txType(t)], t.name, t.localName || "", (LANGS[t.lang] || {}).label || t.lang, t.setId, t.localId, t.variantLabel, t.cond,
       t.qty, xlMoney(t.unit), xlMoney(t.unit * t.qty), xlMoney(t.market), t.type === "sell" ? xlMoney(t.costBasis) : null, t.type === "sell" ? xlMoney(t.profit) : null]);
   });
-  return { name: "Buys and sales", rows: rows, widths: [19, 22, 6, 24, 16, 18, 9, 8, 14, 9, 5, 11, 11, 11, 11, 11] };
+  return { name: "Buys and sales", rows: rows, widths: [19, 22, 6, 9, 24, 16, 18, 9, 8, 14, 9, 5, 11, 11, 11, 11, 11] };
 }
 function showRow(sh) {
-  var r = summarize(showTx(sh)), end = sh.end || Date.now(), hrs = (end - sh.start) / 3600000;
-  return [sh.name, { v: sh.start, t: "date" }, sh.end ? { v: sh.end, t: "date" } : "still running", Math.round(hrs * 100) / 100, r.sold, xlMoney(r.revenue), r.bought, xlMoney(r.spent), xlMoney(r.profit), hrs >= 0.25 ? xlMoney(r.profit / hrs) : null];
+  var r = summarize(showTx(sh)), end = sh.end || Date.now(), hrs = (end - sh.start) / 3600000, e = sh.expenses || {}, net = r.profit - expTotal(e);
+  return [sh.name, { v: sh.start, t: "date" }, sh.end ? { v: sh.end, t: "date" } : "still running", Math.round(hrs * 100) / 100, r.sold, xlMoney(r.revenue), xlMoney(r.cost), xlMoney(r.profit),
+    xlMoney(+e.table || 0), xlMoney(+e.travel || 0), xlMoney(+e.supplies || 0), xlMoney(+e.other || 0), xlMoney(net), hrs >= 0.25 ? xlMoney(net / hrs) : null, r.bought, xlMoney(r.spent)];
 }
-var SHOW_HEAD = ["Show", "Started", "Ended", "Hours worked", "Cards sold", "Sales", "Cards bought", "Spent buying", "Profit on sales", "Profit per hour"];
-var SHOW_W = [24, 19, 19, 8, 8, 11, 8, 11, 11, 11];
+var SHOW_HEAD = ["Show", "Started", "Ended", "Hours worked", "Cards sold", "Sales", "Cost of cards sold", "Gross profit", "Table fee", "Travel", "Supplies", "Other costs", "Net profit", "Net profit per hour", "Cards bought", "Spent buying stock"];
+var SHOW_W = [24, 19, 19, 8, 8, 11, 11, 11, 10, 10, 10, 10, 11, 11, 8, 11];
 function showXlsxFile(sh) {
   return xlsxFile("show-" + localDay(sh.start) + "-" + fileSafe(sh.name) + ".xlsx", [
     { name: "Summary", rows: [SHOW_HEAD, showRow(sh)], widths: SHOW_W },
     txSheet(showTx(sh))
   ]);
 }
+function forecastSheet() {
+  var avg = showAverages(), rows = [["Date", "Show", "Planned hours", "Table fee", "Travel", "Expected sales", "Expected profit on cards", "Expected buying", "Expected costs", "Expected net profit", "Cash to bring"]];
+  upcomingEvents(90).forEach(function (ev) {
+    var f = forecastFor(ev, avg), p = ev.date.split("-");
+    rows.push([{ v: new Date(+p[0], +p[1] - 1, +p[2]).getTime(), t: "day" }, ev.name, ev.hours || null, xlMoney(+ev.tableFee || 0), xlMoney(+ev.travel || 0), xlMoney(f.sales), xlMoney(f.gross), xlMoney(f.buying), xlMoney(f.costs), xlMoney(f.net), xlMoney(f.cash)]);
+  });
+  return { name: "Forecast", rows: rows, widths: [11, 24, 8, 10, 10, 11, 11, 11, 11, 11, 11] };
+}
 function allXlsxFile() {
   var items = Object.keys(S.items).map(function (k) { return S.items[k]; }).filter(function (it) { return it.qty > 0; })
     .sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); });
-  var stock = [["Card", "Printed name", "Language", "Set", "Number", "Version", "Condition", "Qty", "Average cost", "Total cost", "Market each", "Market total", "In stock since"]];
+  var stock = [["Product type", "Card", "Printed name", "Language", "Set", "Number", "Version", "Condition", "Qty", "Average cost", "Total cost", "Market each", "Market total", "In stock since"]];
   items.forEach(function (it) {
-    stock.push([it.name, it.localName || "", (LANGS[it.lang] || {}).label || it.lang, it.setId, it.localId, it.variantLabel, it.cond, it.qty, xlMoney(it.cost / it.qty), xlMoney(it.cost),
+    stock.push([TYPE_LABEL[itemType(it)], it.name, it.localName || "", (LANGS[it.lang] || {}).label || it.lang, it.setId, it.localId, it.variantLabel, it.cond, it.qty, xlMoney(it.cost / it.qty), xlMoney(it.cost),
       xlMoney(it.market), it.market != null ? xlMoney(it.market * it.qty) : null, it.firstIn ? { v: it.firstIn, t: "day" } : null]);
   });
   var shows = [SHOW_HEAD];
@@ -1403,8 +1612,9 @@ function allXlsxFile() {
   if (S.settings.show) shows.push(showRow(S.settings.show));
   return xlsxFile("card-stand-records-" + localDay(Date.now()) + ".xlsx", [
     txSheet(S.tx),
-    { name: "Stock", rows: stock, widths: [24, 16, 18, 9, 8, 14, 9, 5, 11, 11, 11, 11, 12] },
-    { name: "Shows", rows: shows, widths: SHOW_W }
+    { name: "Stock", rows: stock, widths: [9, 24, 16, 18, 9, 8, 14, 9, 5, 11, 11, 11, 11, 12] },
+    { name: "Shows", rows: shows, widths: SHOW_W },
+    forecastSheet()
   ]);
 }
 // Saves the show list and a full backup: the share sheet on phones (Save to Files, AirDrop, email), downloads elsewhere.
@@ -1426,16 +1636,22 @@ function renderShowBar() {
       var el = Date.now() - sh.start;
       html = '<div class="live"><span class="dot"></span>End ' + esc(sh.name) + "?</div>" +
         '<div class="small"><b>Time worked: ' + durLabel(el) + "</b>" + (perHour(r.profit, el) ? " · profit " + perHour(r.profit, el) : "") + "</div>" +
-        '<div class="small">' + r.sold + " sold for " + money(r.revenue) + " · " + r.bought + " bought for " + money(r.spent) + " · profit " + money(r.profit) + "</div>" +
+        '<div class="small">' + r.sold + " sold for " + money(r.revenue) + " · " + r.bought + " bought for " + money(r.spent) + " · profit on cards " + money(r.profit) + "</div>" +
+        '<div class="small"><b>Show costs</b> <span class="muted">(leave blank if none)</span></div>' + expInputs("endExp_", sh.expenses) +
         '<div class="small muted">This saves a spreadsheet of the show’s buys and sales and a full backup. On a phone, pick Save to Files (or email it to yourself).</div>' +
         '<div class="row2"><button class="btn" type="button" id="showCancel">Keep going</button><button class="btn end" type="button" id="showEndYes">End show and save list</button></div>';
+    } else if (showUi.mode === "costs") {
+      html = '<div class="live"><span class="dot"></span>Costs for ' + esc(sh.name) + "</div>" + expInputs("runExp_", sh.expenses) +
+        '<div class="row2"><button class="btn" type="button" id="showCancel">Cancel</button><button class="btn go" type="button" id="showCostsSave">Save costs</button></div>';
     } else {
       html = '<div class="liverow"><button type="button" class="live" id="showToggle" aria-expanded="' + !!showUi.open + '"><span class="dot"></span><span style="min-width:0;overflow-wrap:anywhere;text-align:left">' + esc(sh.name) + '</span><span class="muted small">' + (showUi.open ? "▴" : "▾") + "</span></button>" +
         '<button class="btn small end" type="button" id="showEnd">End show</button></div>' +
-        (showUi.open ? '<div class="small muted">Started ' + (localDay(sh.start) === localDay(Date.now()) ? "" : dateLabel(sh.start) + " ") + timeLabel(sh.start) + ' · <b id="showElapsed">' + durLabel(Date.now() - sh.start) + "</b> so far · " + r.sold + " sold (" + money(r.revenue) + ") · " + r.bought + " bought (" + money(r.spent) + ") · profit " + money(r.profit) + "</div>" : "");
+        (showUi.open ? '<div class="small muted">Started ' + (localDay(sh.start) === localDay(Date.now()) ? "" : dateLabel(sh.start) + " ") + timeLabel(sh.start) + ' · <b id="showElapsed">' + durLabel(Date.now() - sh.start) + "</b> so far · " + r.sold + " sold (" + money(r.revenue) + ") · " + r.bought + " bought (" + money(r.spent) + ") · profit " + money(r.profit) + "</div>" +
+          '<div class="small muted">Show costs ' + money(expTotal(sh.expenses)) + ' · <button type="button" class="linkbtn" id="showCosts">' + (expTotal(sh.expenses) ? "edit" : "add table fee, travel…") + "</button></div>" : "");
     }
   } else if (showUi.mode === "naming") {
-    html = '<label class="f">Show name<input type="text" id="showName" maxlength="60" value="' + esc("Show " + new Date().toLocaleDateString(undefined, { month: "short", day: "numeric" })) + '"></label>' +
+    var todayEv = upcomingEvents(0)[0];
+    html = '<label class="f">Show name<input type="text" id="showName" maxlength="60" value="' + esc(todayEv ? todayEv.name : "Show " + new Date().toLocaleDateString(undefined, { month: "short", day: "numeric" })) + '"></label>' +
       '<div class="row2"><button class="btn" type="button" id="showCancel">Cancel</button><button class="btn go" type="button" id="showStartYes">Start show</button></div>';
   } else {
     html = '<div class="row2"><button class="btn go" type="button" id="showStart">Start show</button></div>';
@@ -1454,6 +1670,8 @@ function renderShowBar() {
   on("showToggle", function () { showUi.open = !showUi.open; renderShowBar(); });
   on("showEnd", function () { showUi.mode = "confirmEnd"; renderShowBar(); });
   on("showEndYes", endShow);
+  on("showCosts", function () { showUi.mode = "costs"; renderShowBar(); });
+  on("showCostsSave", function () { S.settings.show.expenses = readExp("runExp_"); showUi.mode = ""; save(); renderShowBar(); toast("Show costs saved."); });
   on("showResave", function () { saveShowFiles(showUi.lastEnded); });
   on("showDismiss", function () { showUi.lastEnded = null; renderShowBar(); });
 }
@@ -1464,16 +1682,17 @@ function startShow() {
   // keep show names unique so reports don't mix two shows with the same name
   var used = {}; S.tx.forEach(function (t) { if (t.event) used[t.event] = 1; }); (S.shows || []).forEach(function (x) { used[x.name] = 1; });
   if (used[name]) { var n = 2; while (used[name + " (" + n + ")"]) n++; name = name + " (" + n + ")"; }
-  S.settings.show = { id: uid(), name: name, start: Date.now() };
+  var ev = upcomingEvents(0).filter(function (e) { return e.name === ($("showName").value || "").trim(); })[0];
+  S.settings.show = { id: uid(), name: name, start: Date.now(), expenses: ev ? { table: +ev.tableFee || 0, travel: +ev.travel || 0 } : {} };
   S.settings.event = name;
   showUi.mode = ""; save(); renderEventChip();
   toast("Show started: " + name + ". Every buy and sale is tagged with it until you end it.");
 }
 function endShow() {
-  var sh = Object.assign({}, S.settings.show, { end: Date.now() });
+  var sh = Object.assign({}, S.settings.show, { end: Date.now(), expenses: $("endExp_table") ? readExp("endExp_") : (S.settings.show.expenses || {}) });
   var r = summarize(showTx(sh));
   S.shows = S.shows || [];
-  S.shows.push({ id: sh.id, name: sh.name, start: sh.start, end: sh.end, sold: r.sold, revenue: r.revenue, bought: r.bought, spent: r.spent, profit: r.profit });
+  S.shows.push({ id: sh.id, name: sh.name, start: sh.start, end: sh.end, expenses: sh.expenses, sold: r.sold, revenue: r.revenue, bought: r.bought, spent: r.spent, profit: r.profit });
   S.settings.show = null; S.settings.event = "";
   showUi.mode = ""; showUi.lastEnded = sh;
   save(); renderEventChip();
@@ -1517,7 +1736,7 @@ $("importFile").addEventListener("change", function () {
       var d = JSON.parse(rd.result);
       if (!d || !d.items || !d.tx) throw new Error("bad file");
       var b = blank();
-      S = { settings: Object.assign(b.settings, d.settings || {}), items: d.items, tx: d.tx, myPrices: d.myPrices || {}, shows: d.shows || [], twins: d.twins || {} };
+      S = { settings: Object.assign(b.settings, d.settings || {}), items: d.items, tx: d.tx, myPrices: d.myPrices || {}, shows: d.shows || [], twins: d.twins || {}, events: d.events || [] };
       migrateNames(); save(); renderEventChip(); renderSettings();
       toast("Backup restored: " + Object.keys(S.items).length + " cards, " + S.tx.length + " entries.");
     } catch (e) { toast("That file isn't a card stand backup."); }
@@ -1890,6 +2109,7 @@ function localRecords() {
   Object.keys(S.myPrices).forEach(function (k) { if (!isSampleKey("price", k)) r["price|" + k] = { v: S.myPrices[k] }; });
   (S.shows || []).forEach(function (sh) { r["show|" + sh.id] = sh; });
   Object.keys(S.twins || {}).forEach(function (k) { r["twin|" + k] = { v: S.twins[k] }; });
+  (S.events || []).forEach(function (e) { r["event|" + e.id] = e; });
   r["settings|main"] = { buyPct: S.settings.buyPct, zhPct: S.settings.zhPct, show: S.settings.show || null, event: S.settings.event || "" };
   return r;
 }
@@ -1904,6 +2124,10 @@ function applyRemote(kind, id, data, deleted) {
     S.shows = S.shows || [];
     var j = S.shows.findIndex(function (x) { return x.id === id; });
     if (deleted) { if (j >= 0) S.shows.splice(j, 1); } else if (j >= 0) S.shows[j] = data; else S.shows.push(data);
+  } else if (kind === "event") {
+    S.events = S.events || [];
+    var ei = S.events.findIndex(function (x) { return x.id === id; });
+    if (deleted) { if (ei >= 0) S.events.splice(ei, 1); } else if (ei >= 0) S.events[ei] = data; else S.events.push(data);
   } else if (kind === "twin") { S.twins = S.twins || {}; if (deleted) delete S.twins[id]; else S.twins[id] = data.v; }
   else if (kind === "settings" && !deleted && data) {
     if (data.buyPct) S.settings.buyPct = data.buyPct;
