@@ -323,18 +323,17 @@ nav.tabs button[aria-current="page"] svg { stroke: var(--hi); }
 .showbar .btn.end, .showbar .btn.go { white-space: nowrap; flex: none; }
 /* Holo shine on stock tiles; moves with scroll via --p (0 at top of screen, 1 at bottom) */
 .tile .lang, .tile .qty { z-index: 3; }
+/* Subtle: a soft rainbow tint plus a thin glare band that slides with scroll; art and text stay readable */
 .tile.holo .pic::after { content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none;
   background:
-    linear-gradient(115deg, transparent 30%, rgba(255,255,255,.75) 47%, rgba(255,255,255,.1) 55%, transparent 65%),
-    repeating-linear-gradient(115deg, #ff3d8b 0%, #ffd23f 8%, #3dffa8 16%, #2fd2ff 24%, #9d6bff 32%, #ff3d8b 40%);
-  background-size: 260% 260%, 220% 220%;
+    linear-gradient(115deg, transparent 40%, rgba(255,255,255,.28) 48%, rgba(255,255,255,.05) 53%, transparent 58%),
+    linear-gradient(115deg, #ff6fa8 0%, #ffe16b 20%, #7dffc4 40%, #6fdcff 60%, #b495ff 80%, #ff6fa8 100%);
+  background-size: 300% 300%, 250% 250%;
   background-position: calc((var(--p, .5) * 1.4 - .2) * 100%) 0, calc((var(--p, .5) + var(--x, 0) * .3) * 100%) calc(var(--p, .5) * 100%);
-  mix-blend-mode: color-dodge; opacity: .55; }
-.tile.holo .pic::before { content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none;
-  background: repeating-linear-gradient(45deg, rgba(255,255,255,.0) 0 3px, rgba(255,255,255,.12) 3px 4px); mix-blend-mode: overlay; }
+  mix-blend-mode: soft-light; opacity: .6; }
 .tile.holo .pic { box-shadow: 0 0 0 1px rgba(255,255,255,.4), 3px 3px 0 rgba(0,0,0,.2); }
-.tile.holo .pic:not(:has(img))::after { mix-blend-mode: multiply; opacity: .4; }
-@media (prefers-color-scheme: dark) { .tile.holo .pic:not(:has(img))::after { mix-blend-mode: screen; opacity: .35; } }
+.tile.holo .pic:not(:has(img))::after { mix-blend-mode: multiply; opacity: .25; }
+@media (prefers-color-scheme: dark) { .tile.holo .pic:not(:has(img))::after { mix-blend-mode: screen; opacity: .2; } }
 .sethead { grid-column: 1 / -1; font: 700 14px/1.2 var(--font-display); letter-spacing: .04em; color: #fff; background: var(--ink); padding: 7px 26px 7px 12px; border-left: 5px solid var(--hi); justify-self: start; clip-path: polygon(0 0, 100% 0, calc(100% - 14px) 100%, 0 100%); margin-top: 6px; }
 </style>
 </head>
