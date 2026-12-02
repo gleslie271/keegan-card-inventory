@@ -321,6 +321,20 @@ nav.tabs button[aria-current="page"] svg { stroke: var(--hi); }
 .linkbtn { color: var(--hi-2); font-weight: 600; }
 @media (prefers-color-scheme: dark) { .linkbtn { color: var(--hi); } }
 .showbar .btn.end, .showbar .btn.go { white-space: nowrap; flex: none; }
+/* Holo shine on stock tiles; moves with scroll via --p (0 at top of screen, 1 at bottom) */
+.tile .lang, .tile .qty { z-index: 3; }
+.tile.holo .pic::after { content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none;
+  background:
+    linear-gradient(115deg, transparent 30%, rgba(255,255,255,.75) 47%, rgba(255,255,255,.1) 55%, transparent 65%),
+    repeating-linear-gradient(115deg, #ff3d8b 0%, #ffd23f 8%, #3dffa8 16%, #2fd2ff 24%, #9d6bff 32%, #ff3d8b 40%);
+  background-size: 260% 260%, 220% 220%;
+  background-position: calc((var(--p, .5) * 1.4 - .2) * 100%) 0, calc((var(--p, .5) + var(--x, 0) * .3) * 100%) calc(var(--p, .5) * 100%);
+  mix-blend-mode: color-dodge; opacity: .55; }
+.tile.holo .pic::before { content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none;
+  background: repeating-linear-gradient(45deg, rgba(255,255,255,.0) 0 3px, rgba(255,255,255,.12) 3px 4px); mix-blend-mode: overlay; }
+.tile.holo .pic { box-shadow: 0 0 0 1px rgba(255,255,255,.4), 3px 3px 0 rgba(0,0,0,.2); }
+.tile.holo .pic:not(:has(img))::after { mix-blend-mode: multiply; opacity: .4; }
+@media (prefers-color-scheme: dark) { .tile.holo .pic:not(:has(img))::after { mix-blend-mode: screen; opacity: .35; } }
 </style>
 </head>
 <body>
@@ -1218,9 +1232,10 @@ function ensureItem() {
   var it = S.items[key];
   if (!it) {
     it = S.items[key] = { key: key, lang: m.lang, cardId: m.cardId, name: m.name, localName: m.localName || "", setId: m.setId, setName: m.setName, localId: m.localId, official: m.official,
-      image: m.image, photo: current.photoId || photoFor(m) || "", manual: !!m.manual, type: m.type === "sealed" ? "sealed" : condType(current.cond), variantId: v.id, variantLabel: v.label, cond: current.cond, qty: 0, cost: 0, firstIn: null, lastIn: null, market: null };
+      image: m.image, photo: current.photoId || photoFor(m) || "", manual: !!m.manual, rarity: m.rarity || "", type: m.type === "sealed" ? "sealed" : condType(current.cond), variantId: v.id, variantLabel: v.label, cond: current.cond, qty: 0, cost: 0, firstIn: null, lastIn: null, market: null };
   }
   if (current.photoId && it.photo !== current.photoId) it.photo = current.photoId;
+  if (m.rarity && !it.rarity) it.rarity = m.rarity;
   return it;
 }
 
@@ -1300,7 +1315,7 @@ function renderStock() {
   }
   var html = '<div class="sgrid">';
   items.forEach(function (it) {
-    html += '<button type="button" class="tile" data-key="' + esc(it.key) + '" title="' + esc(it.name + " · " + it.setId + " #" + it.localId) + '">' +
+    html += '<button type="button" class="tile' + (isHolo(it) ? " holo" : "") + '" data-key="' + esc(it.key) + '" title="' + esc(it.name + " · " + it.setId + " #" + it.localId) + '">' +
       '<span class="pic">' + (it.photo ? '<img alt="" data-photo="' + esc(it.photo) + '">' : it.image ? '<img alt="" loading="lazy" src="' + esc(imgUrl(it.image)) + '" onerror="this.remove()">' : "") +
       '<span class="ph">' + esc(it.setId) + "<br>#" + esc(it.localId) + "</span>" +
       '<span class="lang">' + langBadge(it.lang) + "</span>" + (it.qty > 1 ? '<span class="qty">×' + it.qty + "</span>" : "") + "</span>" +
@@ -1310,8 +1325,34 @@ function renderStock() {
   });
   $("stockList").innerHTML = html + "</div>";
   fillPhotos($("stockList"));
+  holoShine();
   $("stockList").querySelectorAll("[data-key]").forEach(function (b) { b.addEventListener("click", function () { openItem(S.items[b.dataset.key]); }); });
 }
+// Holo cards: the variant says Holo / Reverse holo / foil, or the rarity is one that is always foil.
+var HOLO_RARITY = /holo|ultra|secret|illustration|hyper|shiny|double rare|triple rare|art rare|super rare|special|rainbow|amazing|radiant|crown|ace spec|^(rr|rrr|sr|ur|hr|ar|sar|chr|csr|ssr|s|k|tr)$/i;
+function isHolo(it) {
+  if (it.type === "sealed") return false;
+  return /holo|foil/i.test(it.variantLabel || "") || HOLO_RARITY.test(it.rarity || "");
+}
+// The shine follows each holo tile's place on screen, so it shifts as the page scrolls (like tilting the card).
+var holoQueued = false;
+function holoShine() {
+  if (holoQueued) return; holoQueued = true;
+  requestAnimationFrame(function () {
+    holoQueued = false;
+    if (document.body.dataset.view !== "stock") return;
+    var h = window.innerHeight || 1;
+    document.querySelectorAll(".tile.holo").forEach(function (t) {
+      var r = t.getBoundingClientRect();
+      if (r.bottom < -50 || r.top > h + 50) return;
+      var p = (r.top + r.height / 2) / h, x = r.left / (window.innerWidth || 1);
+      t.style.setProperty("--p", Math.max(-0.2, Math.min(1.2, p)).toFixed(3));
+      t.style.setProperty("--x", x.toFixed(3));
+    });
+  });
+}
+window.addEventListener("scroll", holoShine, { passive: true });
+window.addEventListener("resize", holoShine, { passive: true });
 function openItem(it) {
   show("lookup");
   setLang(it.lang);
