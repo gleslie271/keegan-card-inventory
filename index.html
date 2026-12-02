@@ -335,6 +335,7 @@ nav.tabs button[aria-current="page"] svg { stroke: var(--hi); }
 .tile.holo .pic { box-shadow: 0 0 0 1px rgba(255,255,255,.4), 3px 3px 0 rgba(0,0,0,.2); }
 .tile.holo .pic:not(:has(img))::after { mix-blend-mode: multiply; opacity: .4; }
 @media (prefers-color-scheme: dark) { .tile.holo .pic:not(:has(img))::after { mix-blend-mode: screen; opacity: .35; } }
+.sethead { grid-column: 1 / -1; font: 700 14px/1.2 var(--font-display); letter-spacing: .04em; color: #fff; background: var(--ink); padding: 7px 26px 7px 12px; border-left: 5px solid var(--hi); justify-self: start; clip-path: polygon(0 0, 100% 0, calc(100% - 14px) 100%, 0 100%); margin-top: 6px; }
 </style>
 </head>
 <body>
@@ -387,6 +388,7 @@ nav.tabs button[aria-current="page"] svg { stroke: var(--hi); }
         <option value="oldest">Sitting longest</option>
         <option value="value">Highest value</option>
         <option value="name">Name</option>
+        <option value="set">Set</option>
       </select>
     </div>
     <div class="small muted" id="stockSummary"></div>
@@ -960,7 +962,7 @@ function runFindZh(setIn, numIn, preselect, prefer) {
       var html = '<div class="panel"><h3>Which print is your card?</h3><div class="small muted">This set code and number are in both Chinese catalogs. Match the name on your card.</div><div class="list">';
       models.forEach(function (m, i) {
         html += '<button type="button" class="item" data-m="' + i + '" style="grid-template-columns:1fr auto"><span class="t"><b style="font-size:18px">' + esc(m.localName || m.name) + '</b><span class="small muted">' +
-          esc(LANGS[m.lang].label) + (m.lang === "zh-tw" ? " (Taiwan / Hong Kong print)" : " (mainland China print)") + " · " + esc(m.setName || m.setId) + "</span></span><span>›</span></button>";
+          esc(LANGS[m.lang].label) + (m.lang === "zh-tw" ? " (Taiwan / Hong Kong print)" : " (mainland China print)") + " · " + esc(setLabel(m)) + "</span></span><span>›</span></button>";
       });
       $("result").innerHTML = html + "</div></div>";
       $("result").querySelectorAll("[data-m]").forEach(function (b) { b.addEventListener("click", function () { openCard(models[+b.dataset.m], preselect); }); });
@@ -1041,7 +1043,7 @@ function renderCard() {
     '<div class="cardhead"><div class="art">' + art + '</div><div style="min-width:0">' +
     '<p class="name">' + esc(m.name) + "</p>" +
     '<div class="langline"><span class="badge big ' + L.cls + '">' + esc(L.label) + "</span>" + (m.localName ? ' <span class="small muted">' + esc(m.localName) + "</span>" : "") + "</div>" +
-    '<div class="small muted">' + esc(m.setName ? m.setName + " · " : "") + esc(m.setId) + " · #" + esc(m.localId) + (m.official ? "/" + esc(m.official) : "") + "</div>" +
+    '<div class="small muted">' + esc(setLabel(m)) + (m.setName && !setNameEn(m.lang, m.setId, m.setName) ? " · " + esc(m.setName) : "") + " · #" + esc(m.localId) + (m.official ? "/" + esc(m.official) : "") + "</div>" +
     '<button class="btn small" type="button" id="cPhotoBtn" style="margin-top:8px">📷 ' + (ph ? "Retake photo" : "Add photo") + "</button>" +
     "</div></div>" +
     '<div class="grid2">' +
@@ -1241,7 +1243,7 @@ function ensureItem() {
 
 function record(type, unit) {
   var q = current.qty, it = ensureItem(), before = snapshotOf(it), now = Date.now(), mk = effMarket();
-  var tx = { id: uid(), ts: now, type: type, ptype: itemType(it), key: it.key, name: it.name, localName: it.localName || "", lang: it.lang, setId: it.setId, localId: it.localId, variantLabel: it.variantLabel, cond: it.cond,
+  var tx = { id: uid(), ts: now, type: type, ptype: itemType(it), key: it.key, name: it.name, localName: it.localName || "", lang: it.lang, setId: it.setId, setName: it.setName || "", localId: it.localId, variantLabel: it.variantLabel, cond: it.cond,
     qty: q, unit: unit, market: mk.usd, event: S.settings.event || "", showId: S.settings.show ? S.settings.show.id : "", before: before };
   if (type === "buy") {
     if (it.qty <= 0) it.firstIn = now;
@@ -1302,11 +1304,12 @@ function renderStock() {
   $("stockSummary").textContent = items.length
     ? totalQty + " cards · cost " + money(totalCost) + " · market about " + money(totalMkt) + (unpriced ? " (" + unpriced + " unpriced)" : "")
     : "";
-  if (q) items = items.filter(function (it) { return [it.name, it.localName, it.setId, it.setName, it.localId, it.variantLabel].join(" ").toLowerCase().indexOf(q) >= 0; });
+  if (q) items = items.filter(function (it) { return [it.name, it.localName, setLabel(it), it.setName, it.localId, it.variantLabel].join(" ").toLowerCase().indexOf(q) >= 0; });
   items.sort(function (a, b) {
     if (sort === "oldest") return (a.firstIn || 0) - (b.firstIn || 0);
     if (sort === "value") return (b.market || 0) * b.qty - (a.market || 0) * a.qty;
     if (sort === "name") return String(a.name).localeCompare(String(b.name));
+    if (sort === "set") return setLabel(a).localeCompare(setLabel(b)) || numSort(a.localId, b.localId);
     return (b.lastIn || 0) - (a.lastIn || 0);
   });
   if (!items.length) {
@@ -1314,13 +1317,16 @@ function renderStock() {
     return;
   }
   var html = '<div class="sgrid">';
+  var lastSet = null;
   items.forEach(function (it) {
-    html += '<button type="button" class="tile' + (isHolo(it) ? " holo" : "") + '" data-key="' + esc(it.key) + '" title="' + esc(it.name + " · " + it.setId + " #" + it.localId) + '">' +
+    if (sort === "set" && setLabel(it) !== lastSet) { lastSet = setLabel(it); html += '<div class="sethead">' + esc(lastSet || "No set") + "</div>"; }
+    html += '<button type="button" class="tile' + (isHolo(it) ? " holo" : "") + '" data-key="' + esc(it.key) + '" title="' + esc(it.name + " · " + setLabel(it) + " #" + it.localId) + '">' +
       '<span class="pic">' + (it.photo ? '<img alt="" data-photo="' + esc(it.photo) + '">' : it.image ? '<img alt="" loading="lazy" src="' + esc(imgUrl(it.image)) + '" onerror="this.remove()">' : "") +
       '<span class="ph">' + esc(it.setId) + "<br>#" + esc(it.localId) + "</span>" +
       '<span class="lang">' + langBadge(it.lang) + "</span>" + (it.qty > 1 ? '<span class="qty">×' + it.qty + "</span>" : "") + "</span>" +
       '<span class="nm">' + esc(it.name) + "</span>" +
-      '<span class="meta">' + esc(it.setId) + " #" + esc(it.localId) + " · " + esc(it.cond) + (it.variantLabel && it.variantLabel !== "Normal" ? " · " + esc(it.variantLabel) : "") + "</span>" +
+      (sort === "set" ? "" : '<span class="meta">' + esc(setLabel(it)) + "</span>") +
+      '<span class="meta">#' + esc(it.localId) + " · " + esc(it.cond) + (it.variantLabel && it.variantLabel !== "Normal" ? " · " + esc(it.variantLabel) : "") + "</span>" +
       '<span class="px"><b>' + (it.market != null ? money(it.market) : "no price") + '</b><span class="muted">paid ' + money(it.cost / it.qty) + "</span></span></button>";
   });
   $("stockList").innerHTML = html + "</div>";
@@ -1328,6 +1334,35 @@ function renderStock() {
   holoShine();
   $("stockList").querySelectorAll("[data-key]").forEach(function (b) { b.addEventListener("click", function () { openItem(S.items[b.dataset.key]); }); });
 }
+// English names for Japanese set codes (TCGdex only has them in Japanese).
+var SET_EN = {
+  sv1s: "Scarlet ex", sv1v: "Violet ex", sv1a: "Triplet Beat", sv2p: "Snow Hazard", sv2d: "Clay Burst", sv2a: "Pokémon Card 151",
+  sv3: "Ruler of the Black Flame", sv3a: "Raging Surf", sv4k: "Ancient Roar", sv4m: "Future Flash", sv4a: "Shiny Treasure ex",
+  sv5k: "Wild Force", sv5m: "Cyber Judge", sv5a: "Crimson Haze", sv6: "Mask of Change", sv6a: "Night Wanderer", sv7: "Stellar Miracle",
+  sv7a: "Paradise Dragona", sv8: "Super Electric Breaker", sv8a: "Terastal Festival ex", sv9: "Battle Partners", sv9a: "Heat Wave Arena",
+  sv10: "The Glory of Team Rocket", sv11b: "Black Bolt", sv11w: "White Flare", svp: "Scarlet & Violet Promos", "sv-p": "Scarlet & Violet Promos",
+  m1l: "Mega Brave", m1s: "Mega Symphonia", m2: "Inferno X", m2a: "Mega Dream ex",
+  s1w: "Sword", s1h: "Shield", s1a: "VMAX Rising", s2: "Rebellion Crash", s2a: "Explosive Walker", s3: "Infinity Zone", s3a: "Legendary Heartbeat",
+  s4: "Astonishing Volt Tackle", s4a: "Shiny Star V", s5i: "Single Strike Master", s5r: "Rapid Strike Master", s5a: "Peerless Fighters",
+  s6h: "Silver Lance", s6k: "Jet-Black Spirit", s6a: "Eevee Heroes", s7d: "Skyscraping Perfection", s7r: "Blue Sky Stream", s8: "Fusion Arts",
+  s8a: "25th Anniversary Collection", s8b: "VMAX Climax", s9: "Star Birth", s9a: "Battle Region", s10d: "Time Gazer", s10p: "Space Juggler",
+  s10a: "Dark Phantasma", s10b: "Pokémon GO", s11: "Lost Abyss", s11a: "Incandescent Arcana", s12: "Paradigm Trigger", s12a: "VSTAR Universe"
+};
+function setNameEn(lang, setId, setName) {
+  var k = String(setId || "").toLowerCase();
+  if (lang === "ja" && SET_EN[k]) return SET_EN[k];
+  if (lang === "en") return setName || "";
+  if (setName && /[A-Za-z]/.test(setName) && !/[\u3040-\u30ff\u4e00-\u9fff]/.test(setName)) return setName;
+  if (SET_EN[k] && lang !== "en") return SET_EN[k];
+  return ""; // no English name known (e.g. Chinese-only sets): show the code alone
+}
+// "Pokémon Card 151 (SV2a)", or just the code when the set's name isn't known.
+function setLabel(o) {
+  var nm = o ? setNameEn(o.lang, o.setId, o.setName || (o.key && S.items[o.key] && S.items[o.key].setName) || "") : "";
+  if (!o || !o.setId) return nm;
+  return nm && nm.toLowerCase() !== String(o.setId).toLowerCase() ? nm + " (" + o.setId + ")" : o.setId;
+}
+function numSort(a, b) { var x = parseInt(a, 10), y = parseInt(b, 10); return (isNaN(x) || isNaN(y) || x === y) ? String(a).localeCompare(String(b)) : x - y; }
 // Holo cards: the variant says Holo / Reverse holo / foil, or the rarity is one that is always foil.
 var HOLO_RARITY = /holo|ultra|secret|illustration|hyper|shiny|double rare|triple rare|art rare|super rare|special|rainbow|amazing|radiant|crown|ace spec|^(rr|rrr|sr|ur|hr|ar|sar|chr|csr|ssr|s|k|tr)$/i;
 function isHolo(it) {
@@ -1384,7 +1419,7 @@ function renderLog() {
     if (d !== lastDay) { html += '<div class="daylabel">' + esc(d) + "</div>"; lastDay = d; }
     html += '<div class="item" style="cursor:default;grid-template-columns:auto 1fr auto">' +
       '<span class="pill ' + t.type + '">' + (t.type === "buy" ? "BUY" : "SELL") + "</span>" +
-      '<span class="t"><b>' + esc(t.name) + '</b><span class="small muted">' + langBadge(t.lang) + " " + esc(t.setId) + " #" + esc(t.localId) + " · " + esc(t.cond) + " · " + timeLabel(t.ts) + (t.event ? " · " + esc(t.event) : "") + "</span></span>" +
+      '<span class="t"><b>' + esc(t.name) + '</b><span class="small muted">' + langBadge(t.lang) + " " + esc(setLabel(t)) + " #" + esc(t.localId) + " · " + esc(t.cond) + " · " + timeLabel(t.ts) + (t.event ? " · " + esc(t.event) : "") + "</span></span>" +
       '<span class="r">' + t.qty + " × " + money(t.unit) +
       (t.type === "sell" ? '<br><span class="small ' + (t.profit >= 0 ? "pos" : "neg") + '">' + (t.profit >= 0 ? "+" : "") + money(t.profit) + "</span>" : "") +
       '<br><button type="button" class="btn small" data-undo="' + esc(t.id) + '" style="margin-top:4px;padding:3px 8px">Undo</button></span></div>';
@@ -1601,7 +1636,7 @@ function renderReports() {
   html += '<div class="panel"><h3>Sitting longest</h3>';
   if (oldest.length) {
     html += '<div class="tablewrap"><table><thead><tr><th>Card</th><th class="n">Days</th><th class="n">Qty</th><th class="n">Cost</th></tr></thead><tbody>';
-    oldest.forEach(function (it) { html += "<tr><td>" + esc(it.name) + ' <span class="small muted">' + esc(it.setId) + " #" + esc(it.localId) + " " + esc(it.cond) + '</span></td><td class="n">' + days(it.firstIn) + '</td><td class="n">' + it.qty + '</td><td class="n">' + money(it.cost / it.qty) + "</td></tr>"; });
+    oldest.forEach(function (it) { html += "<tr><td>" + esc(it.name) + ' <span class="small muted">' + esc(setLabel(it)) + " #" + esc(it.localId) + " " + esc(it.cond) + '</span></td><td class="n">' + days(it.firstIn) + '</td><td class="n">' + it.qty + '</td><td class="n">' + money(it.cost / it.qty) + "</td></tr>"; });
     html += "</tbody></table></div>";
   } else html += '<div class="notice">Nothing in stock yet.</div>';
   html += "</div>";
@@ -1724,7 +1759,7 @@ function xlMoney(n) { return n == null || isNaN(n) ? null : { v: Math.round(n * 
 function txSheet(txs) {
   var rows = [["Date and time", "Show", "Buy or sell", "Product type", "Card", "Printed name", "Language", "Set", "Number", "Version", "Condition", "Qty", "Price each", "Total", "Market each", "Cost of cards sold", "Profit"]];
   txs.slice().sort(function (a, b) { return a.ts - b.ts; }).forEach(function (t) {
-    rows.push([{ v: t.ts, t: "date" }, t.event || "", t.type === "buy" ? "Buy" : "Sell", TYPE_LABEL[txType(t)], t.name, t.localName || "", (LANGS[t.lang] || {}).label || t.lang, t.setId, t.localId, t.variantLabel, t.cond,
+    rows.push([{ v: t.ts, t: "date" }, t.event || "", t.type === "buy" ? "Buy" : "Sell", TYPE_LABEL[txType(t)], t.name, t.localName || "", (LANGS[t.lang] || {}).label || t.lang, setLabel(t), t.localId, t.variantLabel, t.cond,
       t.qty, xlMoney(t.unit), xlMoney(t.unit * t.qty), xlMoney(t.market), t.type === "sell" ? xlMoney(t.costBasis) : null, t.type === "sell" ? xlMoney(t.profit) : null]);
   });
   return { name: "Buys and sales", rows: rows, widths: [19, 22, 6, 9, 24, 16, 18, 9, 8, 14, 9, 5, 11, 11, 11, 11, 11] };
@@ -1755,7 +1790,7 @@ function allXlsxFile() {
     .sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); });
   var stock = [["Product type", "Card", "Printed name", "Language", "Set", "Number", "Version", "Condition", "Qty", "Average cost", "Total cost", "Market each", "Market total", "In stock since"]];
   items.forEach(function (it) {
-    stock.push([TYPE_LABEL[itemType(it)], it.name, it.localName || "", (LANGS[it.lang] || {}).label || it.lang, it.setId, it.localId, it.variantLabel, it.cond, it.qty, xlMoney(it.cost / it.qty), xlMoney(it.cost),
+    stock.push([TYPE_LABEL[itemType(it)], it.name, it.localName || "", (LANGS[it.lang] || {}).label || it.lang, setLabel(it), it.localId, it.variantLabel, it.cond, it.qty, xlMoney(it.cost / it.qty), xlMoney(it.cost),
       xlMoney(it.market), it.market != null ? xlMoney(it.market * it.qty) : null, it.firstIn ? { v: it.firstIn, t: "day" } : null]);
   });
   var shows = [SHOW_HEAD];
@@ -2109,7 +2144,7 @@ function addSampleData() {
   txs.sort(function (a, b) { return a.ts - b.ts; });
   txs.forEach(function (x) {
     var it = x.it, before = snapshotOf(it);
-    var tx = { id: uid(), ts: x.ts, type: x.type, key: it.key, name: it.name, lang: it.lang, setId: it.setId, localId: it.localId, variantLabel: it.variantLabel, cond: it.cond,
+    var tx = { id: uid(), ts: x.ts, type: x.type, key: it.key, name: it.name, lang: it.lang, setId: it.setId, setName: it.setName || "", localId: it.localId, variantLabel: it.variantLabel, cond: it.cond,
       qty: x.qty, unit: x.unit, market: x.market, event: x.event, before: before, sample: true };
     if (x.type === "buy") {
       if (it.qty <= 0) it.firstIn = x.ts;
