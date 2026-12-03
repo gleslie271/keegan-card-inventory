@@ -2167,7 +2167,7 @@ var EN_PRINTED = {}; Object.keys(EN_CODES).forEach(function (k) { EN_PRINTED[EN_
 function canon(x) { return String(x || "").toUpperCase().replace(/[^A-Z0-9.]/g, "").replace(/5/g, "S").replace(/0/g, "O").replace(/[1LI|]/g, "I").replace(/8/g, "B").replace(/2/g, "Z"); }
 var DIGIT_MIX = { "0": "86", "1": "7", "7": "1", "3": "8", "8": "30", "5": "6", "6": "58", "9": "0" };
 function numberReads(text) {
-  var out = [], re = /([0-9OoIl|]{1,3})\s*\/\s*([0-9OoIl|]{2,3})/g, m;
+  var out = [], re = /([0-9OoIl|]{1,3})\s*[\/Y]\s*([0-9OoIl|]{2,3})/g, m; // a slanted slash sometimes reads as Y
   var t = String(text || "").replace(/[|]/g, "/");
   while ((m = re.exec(t))) {
     var fix = function (x) { return x.replace(/[Oo]/g, "0").replace(/[Il|]/g, "1"); };
@@ -2213,10 +2213,15 @@ function resolveRead(text) {
   });
 }
 function readCardText(src, w, h) {
-  // the number sits in the bottom strip; read it plain, then black-and-white for the tiny set code
+  // the number sits in the bottom strip; read it plain, then black-and-white for the tiny set code.
+  // Cards with a dark bottom (trainers, ACE SPEC) get a tighter third read when nothing turned up.
   return ocrWorker().then(function (wk) {
     return wk.recognize(ocrCanvas(src, w, h, 0, 0.84, 1, 0.16, 3, false)).then(function (a) {
-      return wk.recognize(ocrCanvas(src, w, h, 0, 0.84, 0.62, 0.16, 4, true)).then(function (b) { return a.data.text + "\n" + b.data.text; });
+      return wk.recognize(ocrCanvas(src, w, h, 0, 0.84, 0.62, 0.16, 4, true)).then(function (b) {
+        var text = a.data.text + "\n" + b.data.text;
+        if (numberReads(text).length) return text;
+        return wk.recognize(ocrCanvas(src, w, h, 0.02, 0.87, 0.42, 0.11, 1.4, false)).then(function (c) { return text + "\n" + c.data.text; });
+      });
     });
   });
 }
