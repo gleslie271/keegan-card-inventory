@@ -2195,7 +2195,9 @@ function resolveRead(text) {
           var cands = sets.filter(function (s) { return +s.official === total; });
           if (!cands.length) return;
           var coded = cands.filter(function (s) { var id = canon(s.id), pr = EN_PRINTED[s.id]; return (id.length >= 2 && ct.indexOf(id) >= 0) || (pr && ct.indexOf(canon(pr)) >= 0); });
-          var score = (ti === 0 ? 4 : 1) + (li === 0 ? 2 : 0) - li * 0.1 + (coded.length === 1 ? 6 : 0) + (cands.length === 1 ? 3 : 0) + (parseInt(r.n, 10) <= total * 1.6 ? 1 : 0);
+          // newest sets are most likely at a stand; the language tab you're on counts for a lot
+          var newest = Math.max.apply(null, cands.map(function (s) { return sets.indexOf(s); })) / Math.max(1, sets.length - 1);
+          var score = (ti === 0 ? 3 : 1) + (li === 0 ? 3 : 0) - li * 0.1 + newest * 2 + (coded.length === 1 ? 6 : 0) + (cands.length === 1 ? 2 : 0) + (parseInt(r.n, 10) <= total * 1.6 ? 1 : 0);
           var res = coded.length === 1 || cands.length === 1
             ? { lang: langs[li], set: (coded[0] || cands[0]).id, name: (coded[0] || cands[0]).name, n: r.n, total: total, score: score, sure: coded.length === 1 }
             : { lang: langs[li], n: r.n, total: total, score: score, choices: cands.slice().reverse().slice(0, 8).map(function (s) { return { lang: langs[li], id: s.id, name: s.name }; }) };
