@@ -2183,8 +2183,11 @@ function langOrder() {
 // Turn raw text into { lang, set, n, total } or { n, total, choices: [{lang,set}] } using the real set lists.
 function resolveRead(text) {
   var reads = numberReads(text); if (!reads.length) return Promise.resolve(null);
-  var hasEN = /\bEN\b/.test(text), ct = canon(text);
+  var hasEN = /\bEN\b/.test(text);
+  // whole words only, so a stray "CRE" inside other text doesn't count as a set code
+  var words = {}; String(text).split(/[^A-Za-z0-9.]+/).forEach(function (w) { if (w.length >= 2) words[canon(w)] = 1; });
   var langs = langOrder(); if (hasEN) langs = ["en"].concat(langs.filter(function (l) { return l !== "en"; }));
+  var home = hasEN ? ["en"] : (S.settings.lang === "zh" ? ["zh-tw", "zh-cn"] : [S.settings.lang]);
   return Promise.all(langs.map(function (l) { return loadSets(l).catch(function () { return []; }); })).then(function (lists) {
     var best = null;
     reads.forEach(function (r) {
@@ -2194,12 +2197,13 @@ function resolveRead(text) {
         lists.forEach(function (sets, li) {
           var cands = sets.filter(function (s) { return +s.official === total; });
           if (!cands.length) return;
-          var coded = cands.filter(function (s) { var id = canon(s.id), pr = EN_PRINTED[s.id]; return (id.length >= 2 && ct.indexOf(id) >= 0) || (pr && ct.indexOf(canon(pr)) >= 0); });
-          // newest sets are most likely at a stand; the language tab you're on counts for a lot
-          var newest = Math.max.apply(null, cands.map(function (s) { return sets.indexOf(s); })) / Math.max(1, sets.length - 1);
-          var score = (ti === 0 ? 3 : 1) + (li === 0 ? 3 : 0) - li * 0.1 + newest * 2 + (coded.length === 1 ? 6 : 0) + (cands.length === 1 ? 2 : 0) + (parseInt(r.n, 10) <= total * 1.6 ? 1 : 0);
-          var res = coded.length === 1 || cands.length === 1
-            ? { lang: langs[li], set: (coded[0] || cands[0]).id, name: (coded[0] || cands[0]).name, n: r.n, total: total, score: score, sure: coded.length === 1 }
+          var coded = cands.filter(function (s) { var pr = EN_PRINTED[s.id]; return (s.id.length >= 3 && words[canon(s.id)]) || (pr && words[canon(pr)]); });
+          // another language only counts when its set code was actually read
+          if (home.indexOf(langs[li]) < 0 && coded.length !== 1) return;
+          var score = (ti === 0 ? 3 : 1) + (home.indexOf(langs[li]) >= 0 ? 3 : 0) + (coded.length === 1 ? 6 : 0) + (cands.length === 1 ? 2 : 0) + (parseInt(r.n, 10) <= total * 1.6 ? 1 : 0);
+          var pick = coded.length === 1 ? coded[0] : cands.length === 1 ? cands[0] : null;
+          var res = pick
+            ? { lang: langs[li], set: pick.id, name: pick.name, n: r.n, total: total, score: score, sure: coded.length === 1 }
             : { lang: langs[li], n: r.n, total: total, score: score, choices: cands.slice().reverse().slice(0, 8).map(function (s) { return { lang: langs[li], id: s.id, name: s.name }; }) };
           if (!best || res.score > best.score) best = res;
         });
