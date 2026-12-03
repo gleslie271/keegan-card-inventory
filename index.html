@@ -2183,7 +2183,7 @@ function langOrder() {
 // Turn raw text into { lang, set, n, total } or { n, total, choices: [{lang,set}] } using the real set lists.
 function resolveRead(text) {
   var reads = numberReads(text); if (!reads.length) return Promise.resolve(null);
-  var hasEN = /\bEN\b/.test(text);
+  var hasEN = /\bEN\s*[0-9OoIl|]{1,3}\s*\//.test(text); // English cards print "PAL EN 198/193"
   // whole words only, so a stray "CRE" inside other text doesn't count as a set code
   var words = {}; String(text).split(/[^A-Za-z0-9.]+/).forEach(function (w) { if (w.length >= 2) words[canon(w)] = 1; });
   var langs = langOrder(); if (hasEN) langs = ["en"].concat(langs.filter(function (l) { return l !== "en"; }));
