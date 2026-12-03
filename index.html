@@ -2196,9 +2196,8 @@ function readPendingPhotoFree() {
     $("setInput").value = setCode || "";
     $("numInput").value = r.number;
     renderPendingPhoto("<div><b>Read from photo:</b> " + (setCode ? "set " + esc(setCode) + " · " : "") + "#" + esc(r.number) + " · " + esc(LANGS[lang].label) +
-      '<br><span class="muted">Check these match the card' + (setCode ? "" : " and type the set code") + ', then tap Find card.</span></div>' +
-      (setCode ? '<button class="btn primary small" type="button" id="phFind">Find card</button>' : ""));
-    if ($("phFind")) $("phFind").addEventListener("click", function () { runFind($("setInput").value, $("numInput").value, null, lang); });
+      '<br><span class="muted">Check these match the card' + (setCode ? "" : " and type the set code") + ', then tap Find card below.</span></div>' +
+      '');
   }).catch(function (err) { renderPendingPhoto('<div class="notice warn">' + esc(err.message) + " Type the set code and number instead. The photo is still saved.</div>"); });
 }
 function useClaudeScan() { return !!getKey() && keyState() !== "bad"; }
