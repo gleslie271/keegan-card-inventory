@@ -452,6 +452,14 @@ nav.tabs button[aria-current="page"] svg { stroke: var(--hi); }
       <button class="btn small danger" type="button" id="keyRemove" style="justify-self:start" hidden>Remove key</button>
     </div>
     <div class="panel">
+      <h3>Test with Claude on this computer</h3>
+      <div class="small muted">For testing on a Windows computer that has Claude Code installed and signed in. A small helper program reads card photos with your Claude plan, so there’s no API key to pay for. It only works in the browser on that same computer, not on the phone at the stand, and each scan counts toward your plan’s usage.</div>
+      <div class="small">1. Download both files into one folder (for example E:\Keegans Inventory App\helper): <a href="helper/Start%20Claude%20helper.bat" download="Start Claude helper.bat">Start Claude helper.bat</a> and <a href="helper/claude-helper.ps1" download="claude-helper.ps1">claude-helper.ps1</a>.<br>2. Double-click Start Claude helper.bat and leave its window open.<br>3. Turn on the switch below. If the browser asks to connect to devices on your network, allow it.</div>
+      <label class="check"><input type="checkbox" id="helperOn"> Read scans with Claude on this computer</label>
+      <div class="row" style="gap:6px"><button class="btn small" type="button" id="helperCheck">Check helper</button></div>
+      <div class="small muted" id="helperNote"></div>
+    </div>
+    <div class="panel">
       <h3>Japanese card prices</h3>
       <div class="small muted">Japanese prices come from Cardmarket (Europe) in euros, through TCGdex, and are converted to dollars. They run lower than US prices for many cards, so treat them as a floor and use the eBay button to check.</div>
       <div class="row">
@@ -2070,6 +2078,7 @@ function shrinkPhoto(file) {
 }
 
 function readCardPhoto(dataUrl) {
+  if (helperOn()) return readViaHelper(dataUrl);
   var body = {
     model: getModel(),
     max_tokens: 4000,
@@ -2294,7 +2303,7 @@ function openScanner() {
     }).catch(function (e) { if (scanner) { msg.textContent = e.message; setTimeout(loop, 1500); } });
   }
 }
-function useClaudeScan() { return !!getKey() && keyState() !== "bad"; }
+function useClaudeScan() { return helperOn() || (!!getKey() && keyState() !== "bad"); }
 function scanStatus(html) { var el = $("scanStatus"); el.innerHTML = html; el.hidden = !html; }
 
 $("scanBtn").addEventListener("click", function () { if (useClaudeScan()) $("scanFile").click(); else openScanner(); });
@@ -2322,7 +2331,7 @@ function renderPendingPhoto(extra) {
   $("phDrop").addEventListener("click", function () { pendingScanPhoto = null; pendingThumb = ""; scanStatus(""); });
 }
 function readPendingPhoto() {
-  if (!getKey()) {
+  if (!getKey() && !helperOn()) {
     renderPendingPhoto('<div>Reading cards from photos needs a Claude API key. <button class="btn small" type="button" id="goKey">Add it in Settings</button> Or type the set code and number yourself.</div>');
     $("goKey").addEventListener("click", function () { show("settings"); setTimeout(function () { $("setApiKey").focus(); }, 50); });
     return;
@@ -2390,6 +2399,40 @@ $("keyRemove").addEventListener("click", function () {
   try { localStorage.removeItem(KEY_STORE); } catch (e) {}
   setKeyState(""); toast("API key removed. Scanning now reads the set code and number on this device.");
 });
+/* local helper: Claude Code on this computer reads the photo (testing only, see helper/ in the repo) */
+var HELPER_URL = "http://localhost:8787";
+function helperOn() { try { return localStorage.getItem("kcs.helper") === "1"; } catch (e) { return false; } }
+var HELPER_DOWN = "Couldn’t reach the Claude helper on this computer. Double-click Start Claude helper.bat and keep its window open, or turn the helper off in Settings. The photo is still saved.";
+function readViaHelper(dataUrl) {
+  return fetch(dataUrl).then(function (r) { return r.blob(); }).then(function (blob) {
+    return fetch(HELPER_URL + "/scan", { method: "POST", headers: { "content-type": "image/jpeg" }, body: blob })
+      .catch(function () { throw new Error(HELPER_DOWN); });
+  }).then(function (r) {
+    return r.json().catch(function () { return {}; }).then(function (j) {
+      if (!r.ok) throw new Error((j.error || ("The helper answered " + r.status + ".")) + " The photo is still saved.");
+      return j;
+    });
+  });
+}
+function checkHelper() {
+  $("helperNote").textContent = "Checking…";
+  return fetch(HELPER_URL + "/health").then(function (r) { return r.json(); }).then(function (j) {
+    if (!j || !j.ok) throw new Error();
+    $("helperNote").textContent = "Connected. The helper is running" + (j.claude ? " with Claude Code " + String(j.claude).replace(/\s*\(Claude Code\)/, "") : "") + "." + (helperOn() ? " Scans are read by Claude on this computer." : " Turn on the switch to use it.");
+    return true;
+  }).catch(function () {
+    $("helperNote").textContent = "Not connected. Start the helper with Start Claude helper.bat on this computer and keep its window open. If the browser asked about devices on your network, allow it.";
+    return false;
+  });
+}
+function renderHelper() { $("helperOn").checked = helperOn(); if (!helperOn() && !/Connected|Not connected/.test($("helperNote").textContent)) $("helperNote").textContent = "Off. Scans use " + (getKey() && keyState() !== "bad" ? "your API key." : "free on-device reading."); }
+$("helperOn").addEventListener("change", function () {
+  try { if (this.checked) localStorage.setItem("kcs.helper", "1"); else localStorage.removeItem("kcs.helper"); } catch (e) {}
+  if (this.checked) checkHelper().then(function (ok) { toast(ok ? "Scans now go to Claude on this computer." : "Helper switched on, but it isn’t running yet."); });
+  else { $("helperNote").textContent = ""; renderHelper(); toast("Helper off."); }
+});
+$("helperCheck").addEventListener("click", checkHelper);
+renderHelper();
 $("setModel").addEventListener("change", function () { try { localStorage.setItem(MODEL_STORE, this.value); } catch (e) {} });
 
 /* ---------- sample data ---------- */
