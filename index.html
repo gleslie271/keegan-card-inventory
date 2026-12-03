@@ -390,6 +390,7 @@ nav.tabs button[aria-current="page"] svg { stroke: var(--hi); }
         <option value="set">Set</option>
       </select>
     </div>
+    <div class="row" style="align-items:center"><div class="small muted" id="priceStatus" style="flex:1 1 160px"></div><button class="btn small" type="button" id="priceBtn" style="flex:0 1 auto">Update prices</button></div>
     <div class="small muted" id="stockSummary"></div>
     <div id="stockList"></div>
   </div>
@@ -594,9 +595,11 @@ function langBadge(lang) { var L = LANGS[lang] || { badge: lang, cls: "" }; retu
 function itemKey(lang, cardId, variantId, cond) { return [lang, cardId, variantId, cond].join("|"); }
 function priceKey(lang, cardId, variantId) { return [lang, cardId, variantId].join("|"); }
 
-var cache = {};
+var cache = {}, cacheAt = {}, CACHE_MS = 10 * 60000;
+function freshFetches() { cache = {}; cacheAt = {}; enCandCache = {}; }
 function getJSON(url) {
-  if (cache[url]) return cache[url];
+  if (cache[url] && Date.now() - cacheAt[url] < CACHE_MS) return cache[url];
+  cacheAt[url] = Date.now();
   var p = fetch(url).then(function (r) {
     if (r.status === 404) return null;
     if (!r.ok) throw new Error("HTTP " + r.status);
@@ -838,6 +841,7 @@ function loadTwin() {
   findTwin(m).then(function (t) {
     if (!current || current.model !== m) return;
     current.twin = t || { list: [] };
+    syncStockMarket();
     if (!current.dirty.buy) current.calc = null;
     // a sure match also gives the full English name, e.g. "Iono's Wattrel" or "Wellspring Mask Ogerpon ex"
     var en = t && t.confident && t.best ? t.best.name : "";
@@ -1021,9 +1025,26 @@ function openCard(model, preselect) {
   }
   loadTwin();
   renderCard();
+  syncStockMarket();
   if (!model.localName) englishName(model).then(function (en) { if (en && current && current.model === model) { model.enName = en; renderLinks(); } });
 }
 
+// Copy the card screen's current market price onto every stock entry for this card and version.
+function syncStockMarket() {
+  if (!current || !current.model) return;
+  var m = current.model, now = Date.now(), changed = false;
+  m.variants.forEach(function (v) {
+    var mine = S.myPrices[priceKey(m.lang, m.cardId, v.id)];
+    var usd = mine != null ? mine : v.price ? v.price.usd : twinPrice(current.twin);
+    if (usd == null) return;
+    usd = Math.round(usd * 100) / 100;
+    Object.keys(S.items).forEach(function (k) {
+      var it = S.items[k];
+      if (it.lang === m.lang && it.cardId === m.cardId && it.variantId === v.id && (it.market !== usd || now - (it.marketAt || 0) > 60000)) { it.market = usd; it.marketAt = now; changed = true; }
+    });
+  });
+  if (changed) save();
+}
 function effMarket() {
   var m = current.model, v = m.variants[current.variantIdx];
   var mine = S.myPrices[priceKey(m.lang, m.cardId, v.id)];
@@ -1295,7 +1316,61 @@ function doSell() {
 /* ---------- stock view ---------- */
 $("stockSearch").addEventListener("input", renderStock);
 $("stockSort").addEventListener("change", renderStock);
+/* ---------- refresh stock market prices ---------- */
+var priceRun = null; // { done, total } while a refresh runs
+function pricesAt() { try { return +localStorage.getItem("kcs.pricesAt") || 0; } catch (e) { return 0; } }
+function canRefresh(it) { return it.qty > 0 && !it.manual && it.type !== "sealed" && it.cardId && String(it.cardId).indexOf("manual:") !== 0; }
+function refreshOne(it) {
+  var mine = S.myPrices[priceKey(it.lang, it.cardId, it.variantId)];
+  if (mine != null) { it.market = mine; it.marketAt = Date.now(); return Promise.resolve(true); }
+  return getJSON(API + it.lang + "/cards/" + encodeURIComponent(it.cardId)).then(function (card) {
+    if (!card || !card.id) return false;
+    var m = toModel(it.lang, card, {}), v = m.variants.filter(function (x) { return x.id === it.variantId; })[0] || (m.variants.length === 1 ? m.variants[0] : null);
+    if (!v) return false;
+    if (v.price && v.price.usd != null) return v.price.usd;
+    if (it.lang.indexOf("zh") === 0) return findTwin(m).then(twinPrice);
+    return null;
+  }).then(function (usd) {
+    if (typeof usd === "number") { it.market = Math.round(usd * 100) / 100; it.marketAt = Date.now(); return true; }
+    return usd === true;
+  }).catch(function () { return false; });
+}
+function refreshPrices(manual) {
+  if (priceRun) return;
+  var list = Object.keys(S.items).map(function (k) { return S.items[k]; }).filter(canRefresh);
+  if (!list.length) { if (manual) toast("No cards in stock to update. Hand-added and sealed items keep the price you set."); return; }
+  freshFetches();
+  // one fetch per card, even when he has it in several conditions
+  var groups = {}; list.forEach(function (it) { var g = it.lang + "|" + it.cardId + "|" + it.variantId; (groups[g] = groups[g] || []).push(it); });
+  var keys = Object.keys(groups), i = 0, updated = 0;
+  priceRun = { done: 0, total: keys.length }; renderPriceStatus();
+  function worker() {
+    if (i >= keys.length) return Promise.resolve();
+    var g = groups[keys[i++]], lead = g[0];
+    return refreshOne(lead).then(function (ok) {
+      if (ok) { updated += g.length; g.slice(1).forEach(function (it) { it.market = lead.market; it.marketAt = lead.marketAt; }); }
+      priceRun.done++; renderPriceStatus();
+      return worker();
+    });
+  }
+  Promise.all([worker(), worker(), worker(), worker()]).then(function () {
+    priceRun = null;
+    try { localStorage.setItem("kcs.pricesAt", String(Date.now())); } catch (e) {}
+    save();
+    if (document.body.dataset.view === "stock") renderStock(); else renderPriceStatus();
+    if (manual) toast("Prices updated for " + updated + " of " + list.length + " stock entries.");
+  });
+}
+function renderPriceStatus() {
+  var el = $("priceStatus"), btn = $("priceBtn"); if (!el) return;
+  if (priceRun) { el.innerHTML = '<span class="spinner"></span> Updating prices… ' + priceRun.done + " of " + priceRun.total; btn.disabled = true; return; }
+  btn.disabled = false;
+  var at = pricesAt();
+  el.textContent = at ? "Prices updated " + (Date.now() - at < 60000 ? "just now" : timeLabel(at) + (localDay(at) === localDay(Date.now()) ? "" : ", " + new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" }))) : "Prices not updated yet";
+}
+$("priceBtn").addEventListener("click", function () { refreshPrices(true); });
 function renderStock() {
+  renderPriceStatus();
   var q = $("stockSearch").value.trim().toLowerCase(), sort = $("stockSort").value;
   var items = Object.keys(S.items).map(function (k) { return S.items[k]; }).filter(function (it) { return it.qty > 0; });
   var totalQty = 0, totalCost = 0, totalMkt = 0, unpriced = 0;
@@ -1388,6 +1463,7 @@ function holoShine() {
 window.addEventListener("scroll", holoShine, { passive: true });
 window.addEventListener("resize", holoShine, { passive: true });
 function openItem(it) {
+  freshFetches();
   show("lookup");
   setLang(it.lang);
   $("setInput").value = it.setId; $("numInput").value = it.localId;
@@ -1397,7 +1473,13 @@ function openItem(it) {
       variants: [{ id: "normal", label: "Normal", price: null }, { id: "holo", label: "Holo", price: null }, { id: "reverse", label: "Reverse holo", price: null }] };
     if (!model.variants.some(function (v) { return v.id === it.variantId; })) model.variants.push({ id: it.variantId, label: it.variantLabel, price: null });
     openCard(model, pre);
-  } else runFind(it.setId, it.localId, pre, it.lang);
+  } else {
+    // fetch this exact card fresh (its id is known), so the price shown and saved to stock is current
+    busy("Getting the latest price…");
+    getJSON(API + it.lang + "/cards/" + encodeURIComponent(it.cardId)).then(function (card) {
+      if (card && card.id) openCard(toModel(it.lang, card, {}), pre); else runFind(it.setId, it.localId, pre, it.lang);
+    }).catch(function () { runFind(it.setId, it.localId, pre, it.lang); });
+  }
 }
 
 /* ---------- log view ---------- */
@@ -2485,6 +2567,8 @@ renderEventChip();
 initSync();
 renderKeyNote();
 if (!S.settings.eurUsdDate || S.settings.eurUsdDate !== new Date().toISOString().slice(0, 10)) fetchRate(true);
+// Refresh stock prices each time the app opens (skipped if it already ran in the last 10 minutes, e.g. a quick reload).
+if (Date.now() - pricesAt() > 10 * 60000) setTimeout(function () { refreshPrices(false); }, 1500);
 if (!S.tx.length) {
   $("result").innerHTML = '<div class="panel"><h3>Try it</h3><div class="small muted">Type the set code and number from the bottom of a card. To see how it works, try a Japanese Charizard ex from Pokémon Card 151.</div><div class="row"><button class="btn" type="button" id="tryEx">Look up SV2a 201</button><button class="btn" type="button" id="trySample">Add sample cards</button></div></div>';
   $("tryEx").addEventListener("click", function () { setLang("ja"); $("setInput").value = "SV2a"; $("numInput").value = "201"; runFind("SV2a", "201"); });
