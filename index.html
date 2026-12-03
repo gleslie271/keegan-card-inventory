@@ -441,6 +441,7 @@ nav.tabs button[aria-current="page"] svg { stroke: var(--hi); }
         </select>
       </label>
       <div class="small muted" id="keyNote"></div>
+      <button class="btn small danger" type="button" id="keyRemove" style="justify-self:start" hidden>Remove key</button>
     </div>
     <div class="panel">
       <h3>Japanese card prices</h3>
@@ -2083,7 +2084,7 @@ function readCardPhoto(dataUrl) {
     return r.json().catch(function () { return {}; }).then(function (j) {
       if (!r.ok) {
         var msg = (j.error && j.error.message) || ("HTTP " + r.status);
-        if (r.status === 401) msg = "The API key was turned down. Check it in Settings.";
+        if (r.status === 401) { setKeyState("bad"); msg = "Anthropic turned down the saved API key, so the card couldn’t be read. The photo is still saved. Type the set code and number, or put a new key in Settings."; }
         else if (r.status === 429) msg = "Too many scans at once, or the account is out of credit. Wait a moment and try again.";
         else if (r.status >= 500) msg = "Claude is busy right now. Try again in a moment.";
         throw new Error(msg);
@@ -2137,7 +2138,10 @@ function readPendingPhoto() {
     var line = esc(toEnglishName(r.name) || r.name || "Card") + " · " + esc(LANGS[lang].label) + " · set " + esc(r.set_code || "?") + " · #" + esc(r.number || "?");
     renderPendingPhoto("<div><b>Read from photo:</b> " + line + '<br><span class="muted">Check the set code and number match the card.' + (r.notes ? " " + esc(r.notes) : "") + "</span></div>");
     if (r.set_code || r.set_name) runFind($("setInput").value, $("numInput").value, null, lang);
-  }).catch(function (err) { renderPendingPhoto('<div class="notice warn">' + esc(err.message) + "</div>"); });
+  }).catch(function (err) {
+    renderPendingPhoto('<div class="notice warn">' + esc(err.message) + "</div>" + (keyState() === "bad" ? '<button class="btn small" type="button" id="goKey2">Open Settings</button>' : ""));
+    if ($("goKey2")) $("goKey2").addEventListener("click", function () { show("settings"); });
+  });
 }
 $("scanFile").addEventListener("change", function () {
   var f = this.files && this.files[0]; this.value = "";
@@ -2152,15 +2156,40 @@ $("scanFile").addEventListener("change", function () {
   }).catch(function (err) { scanStatus('<div class="notice warn">' + esc(err.message) + "</div>"); });
 });
 
+// Remembers whether Anthropic accepted the saved key: "ok", "bad", or "" (not checked).
+function keyState() { try { return localStorage.getItem("kcs.keyState") || ""; } catch (e) { return ""; } }
+function setKeyState(v) { try { if (v) localStorage.setItem("kcs.keyState", v); else localStorage.removeItem("kcs.keyState"); } catch (e) {} renderKeyNote(); }
+function checkKey() {
+  var k = getKey(); if (!k) return;
+  $("keyNote").textContent = "Checking the key with Anthropic…";
+  fetch("https://api.anthropic.com/v1/models?limit=1", { headers: { "x-api-key": k, "anthropic-version": "2026-10-21", "anthropic-dangerous-direct-browser-access": "true" } })
+    .then(function (r) {
+      if (r.ok) { setKeyState("ok"); toast("The API key works. Scanning is on."); }
+      else if (r.status === 401 || r.status === 403) { setKeyState("bad"); toast("Anthropic turned this key down. See Settings."); }
+      else { setKeyState(""); }
+    }).catch(function () { setKeyState(""); });
+}
 function renderKeyNote() {
-  var k = getKey();
+  var k = getKey(), st = keyState();
+  $("keyRemove").hidden = !k;
   $("scanLabel").textContent = k ? "Scan card with camera" : "Take photo";
-  $("keyNote").textContent = k ? "Key saved on this device (ending " + k.slice(-4) + "). It isn't included in backups." : "No key saved. Scanning is off until you add one.";
+  if (!k) { $("keyNote").textContent = "No key saved. Scanning is off until you add one."; return; }
+  var base = "Key saved on this device (ending " + k.slice(-4) + "). It isn't included in backups.";
+  if (st === "ok") $("keyNote").textContent = base + " Anthropic accepted it.";
+  else if (st === "bad") $("keyNote").innerHTML = '<span style="color:var(--accent);font-weight:600">Anthropic turned down this key (ending ' + esc(k.slice(-4)) + ").</span> It may have a typo, be deleted, or belong to an account with no API access. Make a new key at console.anthropic.com under API Keys and paste it above, or tap Remove key to turn scanning off. Photos still save either way.";
+  else $("keyNote").textContent = base;
 }
 $("setApiKey").addEventListener("change", function () {
   var v = this.value.trim();
   try { if (v) localStorage.setItem(KEY_STORE, v); else localStorage.removeItem(KEY_STORE); } catch (e) {}
-  this.value = ""; renderKeyNote(); toast(v ? "API key saved on this device." : "API key removed.");
+  this.value = ""; setKeyState("");
+  if (!v) { toast("API key removed. The camera now just takes photos."); return; }
+  if (!/^sk-ant-/.test(v)) toast("That doesn’t look like an Anthropic API key (they start with sk-ant-). Checking it anyway…");
+  checkKey();
+});
+$("keyRemove").addEventListener("click", function () {
+  try { localStorage.removeItem(KEY_STORE); } catch (e) {}
+  setKeyState(""); toast("API key removed. The camera now just takes photos.");
 });
 $("setModel").addEventListener("change", function () { try { localStorage.setItem(MODEL_STORE, this.value); } catch (e) {} });
 
