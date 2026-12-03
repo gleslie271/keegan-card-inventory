@@ -335,6 +335,14 @@ nav.tabs button[aria-current="page"] svg { stroke: var(--hi); }
 .tile.holo .pic:not(:has(img))::after { mix-blend-mode: multiply; opacity: .25; }
 @media (prefers-color-scheme: dark) { .tile.holo .pic:not(:has(img))::after { mix-blend-mode: screen; opacity: .2; } }
 .sethead { grid-column: 1 / -1; font: 700 14px/1.2 var(--font-display); letter-spacing: .04em; color: #fff; background: var(--ink); padding: 7px 26px 7px 12px; border-left: 5px solid var(--hi); justify-self: start; clip-path: polygon(0 0, 100% 0, calc(100% - 14px) 100%, 0 100%); margin-top: 6px; }
+/* live scanner */
+#scanner { position: fixed; inset: 0; z-index: 60; background: #000; }
+#scanner video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+#scanner .sc-guide { position: absolute; left: 50%; top: 44%; transform: translate(-50%, -50%); width: min(78vw, 58vh * 0.716); aspect-ratio: 63 / 88; border: 3px solid #fff; border-radius: 12px; box-shadow: 0 0 0 100vmax rgba(0,0,0,.45); }
+#scanner .sc-strip { position: absolute; left: 0; right: 0; bottom: 0; height: 16%; border-top: 2px dashed var(--hi); background: rgba(34,167,224,.12); color: #fff; font: 700 12px/1 var(--font-display); text-transform: uppercase; letter-spacing: .05em; display: grid; place-items: center; text-shadow: 0 1px 2px #000; }
+#scanner .sc-bar { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 16px calc(14px + env(safe-area-inset-bottom, 0px)); background: #16171b; border-top: 3px solid var(--hi); display: grid; gap: 10px; color: #fff; }
+#scanner .sc-msg { font: 600 15px/1.3 var(--font-display); text-align: center; min-height: 20px; }
+#scanner .btn { background: #fff; color: #16171b; }
 </style>
 </head>
 <body>
@@ -2097,9 +2105,10 @@ function readCardPhoto(dataUrl) {
 }
 
 
-/* ---------- free scanning: read the set code and number on this device (no key, no account) ---------- */
-// Tesseract.js runs in the browser. Set codes and numbers are printed in Latin letters and digits on
-// Japanese, Chinese and English cards alike, so the English model is enough.
+/* ---------- free scanning: read the card number on this device (no key, no account) ---------- */
+// Tesseract.js runs in the browser. The number ("201/165") is printed in plain digits on Japanese, Chinese
+// and English cards. The total after the slash is the set's card count, so it is checked against the real
+// set list; the tiny set code, when it reads, picks between sets with the same count.
 var OCR_CDN = "https://cdn.jsdelivr.net/npm/";
 var ocrWorkerP = null;
 function ocrWorker() {
@@ -2117,93 +2126,178 @@ function ocrWorker() {
       langPath: OCR_CDN + "@tesseract.js-data/eng@1.0.0/4.0.0_best_int"
     });
   }).then(function (w) {
-    return w.setParameters({ tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/-. ", preserve_interword_spaces: "1" }).then(function () { return w; });
+    return w.setParameters({ tessedit_char_whitelist: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789/-. ", tessedit_pageseg_mode: "11" }).then(function () { return w; });
   });
   ocrWorkerP.catch(function () { ocrWorkerP = null; });
   return ocrWorkerP;
 }
-// Crop a strip of the photo, enlarge it and boost contrast so small print reads better.
-function ocrStrip(img, top, height) {
-  var w = img.naturalWidth, h = img.naturalHeight, sy = Math.round(h * top), sh = Math.round(h * height);
-  var scale = Math.min(3, Math.max(1, 1800 / w)), c = document.createElement("canvas");
-  c.width = Math.round(w * scale); c.height = Math.round(sh * scale);
+// Copy part of an image (fractions of its size), enlarge it, and optionally turn it into clean black-on-white.
+function ocrCanvas(src, sw0, sh0, left, top, width, height, scale, binarize) {
+  var sx = sw0 * left, sy = sh0 * top, sw = sw0 * width, sh = sh0 * height;
+  scale = Math.min(scale, 2400 / sw);
+  var c = document.createElement("canvas"); c.width = Math.max(1, Math.round(sw * scale)); c.height = Math.max(1, Math.round(sh * scale));
   var g = c.getContext("2d"); g.imageSmoothingQuality = "high";
-  g.drawImage(img, 0, sy, w, sh, 0, 0, c.width, c.height);
-  var d = g.getImageData(0, 0, c.width, c.height), px = d.data, sum = 0, i;
-  for (i = 0; i < px.length; i += 4) { var y = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]; px[i] = y; sum += y; }
-  var mean = sum / (px.length / 4);
-  for (i = 0; i < px.length; i += 4) { var v = (px[i] - mean) * 1.8 + 128; v = v < 0 ? 0 : v > 255 ? 255 : v; px[i] = px[i + 1] = px[i + 2] = v; }
-  g.putImageData(d, 0, 0);
+  g.drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  if (binarize) {
+    var d = g.getImageData(0, 0, c.width, c.height), p = d.data, hist = new Array(256).fill(0), tot = p.length / 4, i;
+    for (i = 0; i < p.length; i += 4) { var y = (0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2]) | 0; p[i] = y; hist[y]++; }
+    var sum = 0; for (i = 0; i < 256; i++) sum += i * hist[i];
+    var sB = 0, wB = 0, best = 0, th = 128; // Otsu threshold
+    for (i = 0; i < 256; i++) { wB += hist[i]; if (!wB) continue; var wF = tot - wB; if (!wF) break; sB += i * hist[i]; var mB = sB / wB, mF = (sum - sB) / wF, v = wB * wF * (mB - mF) * (mB - mF); if (v > best) { best = v; th = i; } }
+    var dark = 0;
+    for (i = 0; i < p.length; i += 4) { var b = p[i] > th ? 255 : 0; if (!b) dark++; p[i] = p[i + 1] = p[i + 2] = b; }
+    if (dark > tot / 2) for (i = 0; i < p.length; i += 4) p[i] = p[i + 1] = p[i + 2] = 255 - p[i]; // white text on dark cards
+    g.putImageData(d, 0, 0);
+  }
   return c;
 }
 var EN_CODES = { svi: "sv01", pal: "sv02", obf: "sv03", mew: "sv03.5", par: "sv04", paf: "sv04.5", tef: "sv05", twm: "sv06", sfa: "sv06.5", scr: "sv07", ssp: "sv08", pre: "sv08.5", jtg: "sv09", dri: "sv10",
   ssh: "swsh1", rcl: "swsh2", daa: "swsh3", viv: "swsh4", shf: "swsh4.5", bst: "swsh5", cre: "swsh6", evs: "swsh7", fst: "swsh8", brs: "swsh9", asr: "swsh10", pgo: "swsh10.5", lor: "swsh11", sit: "swsh12", crz: "swsh12.5", cel: "cel25" };
-function parseCardText(text) {
-  var lines = String(text || "").split(/\n+/), best = null;
-  lines.forEach(function (line) {
-    var L = line.replace(/[|]/g, "/").replace(/\s+/g, " ").trim();
-    // 201/165, 023/SV-P style promo slashes are rare; also TG12/TG30 and GG01/GG70
-    var m = L.match(/([A-Z]{0,2}[0-9OoIl]{1,3})\s*\/\s*([A-Z]{0,2}[0-9OoIl]{2,3})/);
-    if (!m) return;
-    var fix = function (x) { return x.replace(/[Oo]/g, "0").replace(/[Il]/g, "1"); };
-    var num = fix(m[1]) + "/" + fix(m[2]);
-    var before = L.slice(0, m.index).trim().split(" ").filter(Boolean), set = "", lang = "";
-    for (var i = before.length - 1; i >= 0 && i >= before.length - 4; i--) {
-      var t = before[i].replace(/[^A-Za-z0-9.\-]/g, "");
-      if (/^(EN|JP|JA|DE|FR|IT|ES|PT)$/i.test(t)) { if (/^EN$/i.test(t)) lang = "en"; continue; }
-      if (/^[A-Z]{3}$/.test(t) && EN_CODES[t.toLowerCase()]) { set = t; break; }
-      // set codes like SV2a, S10b, CS1a; the reader often sees 1 as l or I and 0 as O
-      var c = t.match(/^([A-Za-z]{1,4}?)([0-9lIoO]{1,2}(?:\.[0-9])?)([A-Za-z]{0,2})$/);
-      if (c && /[0-9]/.test(c[2].replace(/[lI]/g, "1").replace(/[oO]/g, "0")) && /[A-Za-z]/.test(c[1])) { set = c[1] + c[2].replace(/[lI]/g, "1").replace(/[oO]/g, "0") + c[3]; break; }
-      if (/^[A-Z]{3}$/.test(t) || /^[A-Za-z]{2,4}-?P$/.test(t)) { set = t; break; }
-    }
-    var score = (set ? 2 : 0) + 1;
-    if (!best || score > best.score) best = { set: set, number: num, lang: lang, score: score };
-  });
-  return best;
+var EN_PRINTED = {}; Object.keys(EN_CODES).forEach(function (k) { EN_PRINTED[EN_CODES[k]] = k.toUpperCase(); });
+// letters and digits the reader mixes up, folded together for matching
+function canon(x) { return String(x || "").toUpperCase().replace(/[^A-Z0-9.]/g, "").replace(/5/g, "S").replace(/0/g, "O").replace(/[1LI|]/g, "I").replace(/8/g, "B").replace(/2/g, "Z"); }
+var DIGIT_MIX = { "0": "86", "1": "7", "7": "1", "3": "8", "8": "30", "5": "6", "6": "58", "9": "0" };
+function numberReads(text) {
+  var out = [], re = /([0-9OoIl|]{1,3})\s*\/\s*([0-9OoIl|]{2,3})/g, m;
+  var t = String(text || "").replace(/[|]/g, "/");
+  while ((m = re.exec(t))) {
+    var fix = function (x) { return x.replace(/[Oo]/g, "0").replace(/[Il|]/g, "1"); };
+    out.push({ n: fix(m[1]), total: parseInt(fix(m[2]), 10) });
+  }
+  return out;
 }
-function readCardFree(dataUrl) {
-  return Promise.all([ocrWorker(), new Promise(function (res, rej) { var im = new Image(); im.onload = function () { res(im); }; im.onerror = function () { rej(new Error("Couldn’t open the photo.")); }; im.src = dataUrl; })]).then(function (r) {
-    var w = r[0], img = r[1];
-    // try the bottom strip first, then a taller one, then the whole card
-    var tries = [[0.78, 0.22, "11"], [0.62, 0.38, "6"], [0, 1, "11"]], i = 0, found = null;
-    function next() {
-      if (i >= tries.length) return Promise.resolve(found);
-      var t = tries[i++];
-      return w.setParameters({ tessedit_pageseg_mode: t[2] }).then(function () { return w.recognize(ocrStrip(img, t[0], t[1])); }).then(function (res) {
-        var p = parseCardText(res.data.text);
-        if (p && (!found || p.score > found.score)) found = p;
-        return found && found.set ? found : next();
+function langOrder() {
+  var cur = S.settings.lang, all = ["ja", "en", "zh-tw", "zh-cn"];
+  var first = cur === "zh" ? ["zh-tw", "zh-cn"] : [cur];
+  return first.concat(all.filter(function (l) { return first.indexOf(l) < 0; }));
+}
+// Turn raw text into { lang, set, n, total } or { n, total, choices: [{lang,set}] } using the real set lists.
+function resolveRead(text) {
+  var reads = numberReads(text); if (!reads.length) return Promise.resolve(null);
+  var hasEN = /\bEN\b/.test(text), ct = canon(text);
+  var langs = langOrder(); if (hasEN) langs = ["en"].concat(langs.filter(function (l) { return l !== "en"; }));
+  return Promise.all(langs.map(function (l) { return loadSets(l).catch(function () { return []; }); })).then(function (lists) {
+    var best = null;
+    reads.forEach(function (r) {
+      var totals = [r.total], ts = String(r.total);
+      for (var i = 0; i < ts.length; i++) (DIGIT_MIX[ts[i]] || "").split("").forEach(function (alt) { totals.push(parseInt(ts.slice(0, i) + alt + ts.slice(i + 1), 10)); });
+      totals.forEach(function (total, ti) {
+        lists.forEach(function (sets, li) {
+          var cands = sets.filter(function (s) { return +s.official === total; });
+          if (!cands.length) return;
+          var coded = cands.filter(function (s) { var id = canon(s.id), pr = EN_PRINTED[s.id]; return (id.length >= 2 && ct.indexOf(id) >= 0) || (pr && ct.indexOf(canon(pr)) >= 0); });
+          var score = (ti === 0 ? 4 : 1) + (li === 0 ? 2 : 0) - li * 0.1 + (coded.length === 1 ? 6 : 0) + (cands.length === 1 ? 3 : 0) + (parseInt(r.n, 10) <= total * 1.6 ? 1 : 0);
+          var res = coded.length === 1 || cands.length === 1
+            ? { lang: langs[li], set: (coded[0] || cands[0]).id, name: (coded[0] || cands[0]).name, n: r.n, total: total, score: score, sure: coded.length === 1 }
+            : { lang: langs[li], n: r.n, total: total, score: score, choices: cands.slice().reverse().slice(0, 8).map(function (s) { return { lang: langs[li], id: s.id, name: s.name }; }) };
+          if (!best || res.score > best.score) best = res;
+        });
       });
-    }
-    return next();
+    });
+    return best;
+  });
+}
+function readCardText(src, w, h) {
+  // the number sits in the bottom strip; read it plain, then black-and-white for the tiny set code
+  return ocrWorker().then(function (wk) {
+    return wk.recognize(ocrCanvas(src, w, h, 0, 0.84, 1, 0.16, 3, false)).then(function (a) {
+      return wk.recognize(ocrCanvas(src, w, h, 0, 0.84, 0.62, 0.16, 4, true)).then(function (b) { return a.data.text + "\n" + b.data.text; });
+    });
+  });
+}
+function applyRead(r, viaCamera) {
+  if (!r) {
+    $("setInput").value = ""; $("numInput").value = "";
+    renderPendingPhoto('<div class="notice warn">Couldn’t read the card number. Type the set code and number. The photo is still saved.</div><div class="muted">Tip: hold the card flat in good light, close enough that it fills the outline.</div>');
+    return;
+  }
+  var lang = r.lang.indexOf("zh") === 0 ? "zh" : r.lang;
+  if (lang !== S.settings.lang) setLang(lang);
+  $("numInput").value = r.n + "/" + r.total;
+  if (r.set) {
+    $("setInput").value = r.set;
+    renderPendingPhoto("<div><b>Read from photo:</b> " + esc(setLabel({ lang: r.lang, setId: r.set, setName: r.name })) + " · #" + esc(r.n) + '<br><span class="muted">Wrong card? Fix the set or number and tap Find card, or scan again.</span></div>');
+    runFind(r.set, r.n, null, lang);
+    return;
+  }
+  $("setInput").value = "";
+  renderPendingPhoto("<div><b>Card #" + esc(r.n) + "/" + r.total + ".</b> Which set is it?</div>" +
+    '<div class="list">' + r.choices.map(function (c, i) { return '<button type="button" class="item" data-ch="' + i + '" style="grid-template-columns:1fr"><span class="t"><b>' + esc(setLabel({ lang: c.lang, setId: c.id, setName: c.name }) || c.id) + "</b></span></button>"; }).join("") + "</div>");
+  $("scanStatus").querySelectorAll("[data-ch]").forEach(function (b) {
+    b.addEventListener("click", function () { var c = r.choices[+b.dataset.ch]; $("setInput").value = c.id; runFind(c.id, r.n, null, lang); });
   });
 }
 function readPendingPhotoFree() {
-  renderPendingPhoto('<div><span class="spinner"></span> <span class="muted">Reading the set code and number…</span></div>');
-  readCardFree(pendingThumb).then(function (r) {
-    if (!r) {
-      renderPendingPhoto('<div class="notice warn">Couldn’t read the set code and number. Type them in. The photo is still saved.</div><div class="muted">Tip: good light, no glare, and the card filling the photo help a lot.</div>');
-      return;
-    }
-    var setCode = r.set, lang = S.settings.lang;
-    if (r.lang === "en" || (setCode && /^[A-Z]{3}$/.test(setCode) && EN_CODES[setCode.toLowerCase()])) { lang = "en"; if (setCode && EN_CODES[setCode.toLowerCase()]) setCode = EN_CODES[setCode.toLowerCase()]; }
-    else if (setCode) {
-      // Chinese set codes start with C or SC (CS1a, CSV1C, SC2a); other letter-and-number codes are Japanese
-      if (/^(C|SC)/i.test(setCode)) lang = "zh"; else if (lang !== "ja" && lang !== "zh") lang = "ja"; else if (lang === "zh") lang = "ja";
-    }
-    if (lang !== S.settings.lang) setLang(lang);
-    $("setInput").value = setCode || "";
-    $("numInput").value = r.number;
-    renderPendingPhoto("<div><b>Read from photo:</b> " + (setCode ? "set " + esc(setCode) + " · " : "") + "#" + esc(r.number) + " · " + esc(LANGS[lang].label) +
-      '<br><span class="muted">Check these match the card' + (setCode ? "" : " and type the set code") + ', then tap Find card below.</span></div>' +
-      '');
-  }).catch(function (err) { renderPendingPhoto('<div class="notice warn">' + esc(err.message) + " Type the set code and number instead. The photo is still saved.</div>"); });
+  renderPendingPhoto('<div><span class="spinner"></span> <span class="muted">Reading the card number…</span></div>');
+  var im = new Image();
+  im.onload = function () {
+    readCardText(im, im.naturalWidth, im.naturalHeight).then(resolveRead).then(function (r) { applyRead(r, false); })
+      .catch(function (err) { renderPendingPhoto('<div class="notice warn">' + esc(err.message) + " Type the set code and number instead. The photo is still saved.</div>"); });
+  };
+  im.src = pendingThumb;
+}
+
+/* live camera with a card outline: reads several frames and only accepts an answer seen twice */
+var scanner = null;
+function openScanner() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { $("scanFile").click(); return; }
+  var ov = document.createElement("div"); ov.id = "scanner";
+  ov.innerHTML = '<video playsinline muted autoplay></video><div class="sc-guide"><div class="sc-strip">Set code and number here</div></div>' +
+    '<div class="sc-bar"><div class="sc-msg">Starting the camera…</div><div class="row"><button class="btn" type="button" id="scCancel">Cancel</button><button class="btn" type="button" id="scShot">Take photo instead</button></div></div>';
+  document.body.appendChild(ov);
+  var video = ov.querySelector("video"), msg = ov.querySelector(".sc-msg");
+  scanner = { ov: ov, video: video, stream: null, done: false, seen: {} };
+  function close() { if (!scanner) return; scanner.done = true; if (scanner.stream) scanner.stream.getTracks().forEach(function (t) { t.stop(); }); ov.remove(); scanner = null; }
+  $("scCancel").addEventListener("click", close);
+  $("scShot").addEventListener("click", function () { close(); $("scanFile").click(); });
+  navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } } }).then(function (stream) {
+    if (!scanner) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
+    scanner.stream = stream; video.srcObject = stream;
+    msg.textContent = "Fit the card inside the outline. Hold still in good light.";
+    ocrWorker().catch(function (e) { msg.textContent = e.message; });
+    setTimeout(loop, 600);
+  }).catch(function () { close(); $("scanFile").click(); });
+
+  // the outline's box in the video's own pixels (the video fills the screen with object-fit: cover)
+  function guideRect() {
+    var vr = video.getBoundingClientRect(), gr = ov.querySelector(".sc-guide").getBoundingClientRect();
+    var vw = video.videoWidth, vh = video.videoHeight, k = Math.max(vr.width / vw, vr.height / vh);
+    var ox = (vr.width - vw * k) / 2, oy = (vr.height - vh * k) / 2;
+    return { x: (gr.left - vr.left - ox) / k, y: (gr.top - vr.top - oy) / k, w: gr.width / k, h: gr.height / k };
+  }
+  function frame() {
+    var r = guideRect(), c = document.createElement("canvas");
+    c.width = Math.round(r.w); c.height = Math.round(r.h);
+    c.getContext("2d").drawImage(video, r.x, r.y, r.w, r.h, 0, 0, c.width, c.height);
+    return c;
+  }
+  function loop() {
+    if (!scanner || scanner.done) return;
+    if (!video.videoWidth) { setTimeout(loop, 300); return; }
+    var card = frame();
+    readCardText(card, card.width, card.height).then(resolveRead).then(function (r) {
+      if (!scanner || scanner.done) return;
+      if (r) {
+        var key = r.lang + "|" + (r.set || "?") + "|" + r.n + "/" + r.total;
+        scanner.seen[key] = (scanner.seen[key] || 0) + 1;
+        msg.textContent = "Reading… #" + r.n + "/" + r.total + (r.set ? " · " + r.set : "");
+        if (scanner.seen[key] >= 2 || (r.sure && scanner.seen[key] >= 1 && Object.keys(scanner.seen).length === 1)) {
+          scanner.done = true;
+          var photo = card.toDataURL("image/jpeg", 0.88);
+          close();
+          pendingThumb = photo;
+          savePhoto(photo).then(function (id) { pendingScanPhoto = { id: id, at: Date.now() }; applyRead(r, true); });
+          return;
+        }
+      }
+      setTimeout(loop, 150);
+    }).catch(function (e) { if (scanner) { msg.textContent = e.message; setTimeout(loop, 1500); } });
+  }
 }
 function useClaudeScan() { return !!getKey() && keyState() !== "bad"; }
 function scanStatus(html) { var el = $("scanStatus"); el.innerHTML = html; el.hidden = !html; }
 
-$("scanBtn").addEventListener("click", function () { $("scanFile").click(); });
+$("scanBtn").addEventListener("click", function () { if (useClaudeScan()) $("scanFile").click(); else openScanner(); });
 $("photoFile").addEventListener("change", function () {
   var f = this.files && this.files[0]; this.value = "";
   if (!f || !current) return;
@@ -2223,7 +2317,7 @@ function renderPendingPhoto(extra) {
     (extra || "<div><b>Photo saved.</b> Enter the set code and number, then Find card. The photo goes with that card.</div>") +
     '<div class="row" style="gap:6px">' + '<button class="btn small" type="button" id="phRead">Scan again</button>' +
     '<button class="btn small" type="button" id="phRetake">Retake</button><button class="btn small danger" type="button" id="phDrop">Remove</button></div></div></div>');
-  if ($("phRead")) $("phRead").addEventListener("click", function () { if (useClaudeScan()) readPendingPhoto(); else readPendingPhotoFree(); });
+  if ($("phRead")) $("phRead").addEventListener("click", function () { if (useClaudeScan()) readPendingPhoto(); else { pendingScanPhoto = null; pendingThumb = ""; scanStatus(""); openScanner(); } });
   $("phRetake").addEventListener("click", function () { $("scanFile").click(); });
   $("phDrop").addEventListener("click", function () { pendingScanPhoto = null; pendingThumb = ""; scanStatus(""); });
 }
