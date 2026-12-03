@@ -336,6 +336,7 @@ nav.tabs button[aria-current="page"] svg { stroke: var(--hi); }
 @media (prefers-color-scheme: dark) { .tile.holo .pic:not(:has(img))::after { mix-blend-mode: screen; opacity: .2; } }
 .sethead { grid-column: 1 / -1; font: 700 14px/1.2 var(--font-display); letter-spacing: .04em; color: #fff; background: var(--ink); padding: 7px 26px 7px 12px; border-left: 5px solid var(--hi); justify-self: start; clip-path: polygon(0 0, 100% 0, calc(100% - 14px) 100%, 0 100%); margin-top: 6px; }
 /* live scanner */
+.market .asof { font: 600 13px/1.2 var(--font-body, inherit); color: var(--muted, #666); margin-left: 8px; letter-spacing: 0; white-space: nowrap; vertical-align: middle; }
 .market .srcbtn { margin-top: 4px; font-size: 13px; }
 .srcbox { margin: 0 0 10px; display: grid; gap: 6px; }
 #scanner { position: fixed; inset: 0; z-index: 60; background: #000; }
@@ -810,7 +811,7 @@ function enSummary(x) {
   });
   return { id: x.id, name: x.name, set: (x.set && x.set.name) || "", localId: x.localId, official: (x.set && x.set.cardCount && x.set.cardCount.official) || "",
     ill: x.illustrator || "", hp: x.hp || null, dmg: (x.attacks || []).map(function (a) { return a.damage || ""; }).join("/"), reg: x.regulationMark || "",
-    usd: usd, pid: pid, image: x.image || "" };
+    usd: usd, pid: pid, updated: tp.updated || null, image: x.image || "" };
 }
 function enCandidates(query, exact) {
   var ck = (exact ? "=" : "~") + query.toLowerCase();
@@ -1132,7 +1133,7 @@ function renderPrice() {
   }
 
   var html =
-    '<div class="market"><h3>Market price</h3><div class="price">' + (mk.usd != null ? money(mk.usd) : "—") + "</div>" +
+    '<div class="market"><h3>Market price</h3><div class="price">' + (mk.usd != null ? money(mk.usd) : "—") + asOfHtml(v, mk) + "</div>" +
     (twinNote || (mk.usd == null ? '<div class="src">No market price. Type a price below, or set one in Details.</div>' : "")) +
     '<button type="button" class="linkbtn srcbtn" id="srcBtn" aria-expanded="false">Source ▾</button></div>' +
     '<div id="srcBox" class="details srcbox" hidden><div class="small"><b>Price based on:</b> ' + esc(v.price && !mk.mine ? v.price.src : src) + "</div>" +
@@ -1257,9 +1258,17 @@ function updateTotals() {
   $("doSell").disabled = !(item && item.qty >= q);
 }
 
+// "as of" next to the big price: when the price source (TCGplayer / Cardmarket) last updated it
+function asOfHtml(v, mk) {
+  if (mk.usd == null || mk.mine) return mk.mine && mk.usd != null ? '<span class="asof">your price</span>' : "";
+  var t = v.price ? v.price.updated : mk.twin && current.twin && current.twin.best ? current.twin.best.updated : null;
+  var d = t ? new Date(t) : null;
+  if (!d || isNaN(d)) return "";
+  return '<span class="asof">as of ' + esc(d.toLocaleDateString(undefined, { month: "short", day: "numeric" }) + ", " + d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })) + "</span>";
+}
 // where a price came from and when, in plain words
 function priceAge(v, mk) {
-  if (v.price && v.price.updated) return "Source last updated " + new Date(v.price.updated).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) + ".";
+  if (v.price && v.price.updated) return "Source last updated " + new Date(v.price.updated).toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) + ". The app re-checks it when you open the card.";
   if (mk.twin && current.twin && current.twin.best) return "Uses the English card’s TCGplayer market price, times " + S.settings.zhPct + "% (your Chinese card setting).";
   return "";
 }
