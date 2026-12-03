@@ -336,6 +336,8 @@ nav.tabs button[aria-current="page"] svg { stroke: var(--hi); }
 @media (prefers-color-scheme: dark) { .tile.holo .pic:not(:has(img))::after { mix-blend-mode: screen; opacity: .2; } }
 .sethead { grid-column: 1 / -1; font: 700 14px/1.2 var(--font-display); letter-spacing: .04em; color: #fff; background: var(--ink); padding: 7px 26px 7px 12px; border-left: 5px solid var(--hi); justify-self: start; clip-path: polygon(0 0, 100% 0, calc(100% - 14px) 100%, 0 100%); margin-top: 6px; }
 /* live scanner */
+.market .srcbtn { margin-top: 4px; font-size: 13px; }
+.srcbox { margin: 0 0 10px; display: grid; gap: 6px; }
 #scanner { position: fixed; inset: 0; z-index: 60; background: #000; }
 #scanner video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 #scanner .sc-guide { position: absolute; left: 50%; top: 44%; transform: translate(-50%, -50%); width: min(78vw, 58vh * 0.716); aspect-ratio: 63 / 88; border: 3px solid #fff; border-radius: 12px; box-shadow: 0 0 0 100vmax rgba(0,0,0,.45); }
@@ -1131,7 +1133,10 @@ function renderPrice() {
 
   var html =
     '<div class="market"><h3>Market price</h3><div class="price">' + (mk.usd != null ? money(mk.usd) : "—") + "</div>" +
-    (twinNote || (mk.usd == null ? '<div class="src">No market price. Type a price below, or set one in Details.</div>' : "")) + "</div>" +
+    (twinNote || (mk.usd == null ? '<div class="src">No market price. Type a price below, or set one in Details.</div>' : "")) +
+    '<button type="button" class="linkbtn srcbtn" id="srcBtn" aria-expanded="false">Source ▾</button></div>' +
+    '<div id="srcBox" class="details srcbox" hidden><div class="small"><b>Price based on:</b> ' + esc(v.price && !mk.mine ? v.price.src : src) + "</div>" +
+    (mk.mine ? "" : '<div class="small muted">' + esc(priceAge(v, mk)) + "</div>") + '<div class="links" id="srcLinks"></div></div>' +
     '<div id="twinPick" class="details" hidden></div>' +
     calcHtml(mk.usd) +
     '<label class="f"><span>Quantity' + (inStock > 0 ? ' <span class="muted">· ' + inStock + " in stock</span>" : "") + '</span><div class="stepper"><button type="button" id="qMinus" aria-label="One fewer">−</button><input type="number" id="cQty" min="1" step="1" value="' + current.qty + '"><button type="button" id="qPlus" aria-label="One more">+</button></div></label>' +
@@ -1150,6 +1155,7 @@ function renderPrice() {
     '<div class="links" id="cLinks"></div></div>';
   $("pricePanel").innerHTML = html;
   if ($("twinOpen")) $("twinOpen").addEventListener("click", openTwinPicker);
+  $("srcBtn").addEventListener("click", function () { var o = $("srcBox").hidden; $("srcBox").hidden = !o; this.setAttribute("aria-expanded", o); this.textContent = o ? "Source ▴" : "Source ▾"; });
   $("cDetailsBtn").addEventListener("click", function () { S.settings.details = !S.settings.details; save(); var o = S.settings.details; $("cDetails").hidden = !o; this.setAttribute("aria-expanded", o); this.textContent = o ? "Hide details ▴" : "Details ▾"; });
 
   if (!current.dirty.buy || !current.calc) current.calc = { toks: mk.usd != null ? [mk.usd.toFixed(2)] : [], fresh: true };
@@ -1251,16 +1257,31 @@ function updateTotals() {
   $("doSell").disabled = !(item && item.qty >= q);
 }
 
-function renderLinks() {
-  if (!current || !$("cLinks")) return;
+// where a price came from and when, in plain words
+function priceAge(v, mk) {
+  if (v.price && v.price.updated) return "Source last updated " + new Date(v.price.updated).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) + ".";
+  if (mk.twin && current.twin && current.twin.best) return "Uses the English card’s TCGplayer market price, times " + S.settings.zhPct + "% (your Chinese card setting).";
+  return "";
+}
+function priceLinksHtml() {
   var m = current.model, v = m.variants[current.variantIdx];
   var name = m.lang === "en" || m.localName ? m.name : (m.enName || m.name);
   var q = ["pokemon", name, m.setId, m.localId + (m.official ? "/" + m.official : ""), LANGS[m.lang].word].filter(Boolean).join(" ");
-  var html = '<a class="btn small" target="_blank" rel="noopener" href="https://www.ebay.com/sch/i.html?_nkw=' + encodeURIComponent(q) + '&LH_Sold=1&LH_Complete=1">eBay sold listings ↗</a>';
-  if (current.twin && current.twin.best && current.twin.best.pid && !v.price) html += '<a class="btn small" target="_blank" rel="noopener" href="https://www.tcgplayer.com/product/' + encodeURIComponent(current.twin.best.pid) + '">English on TCGplayer ↗</a>';
-  if (v.price && v.price.productId) html += '<a class="btn small" target="_blank" rel="noopener" href="https://www.tcgplayer.com/product/' + encodeURIComponent(v.price.productId) + '">TCGplayer ↗</a>';
-  if (m.lang !== "en") html += '<a class="btn small" target="_blank" rel="noopener" href="https://www.pricecharting.com/search-products?type=prices&q=' + encodeURIComponent(name + " " + m.localId + " " + LANGS[m.lang].word) + '">PriceCharting ↗</a>';
-  $("cLinks").innerHTML = html;
+  var a = function (href, label) { return '<a class="btn small" target="_blank" rel="noopener" href="' + href + '">' + label + " ↗</a>"; };
+  var html = "";
+  if (v.price && v.price.productId) html += a("https://www.tcgplayer.com/product/" + encodeURIComponent(v.price.productId), "TCGplayer");
+  else if (current.twin && current.twin.best && current.twin.best.pid) html += a("https://www.tcgplayer.com/product/" + encodeURIComponent(current.twin.best.pid), "English on TCGplayer");
+  else html += a("https://www.tcgplayer.com/search/all/product?q=" + encodeURIComponent(name + " " + m.localId), "Search TCGplayer");
+  html += a("https://www.ebay.com/sch/i.html?_nkw=" + encodeURIComponent(q) + "&LH_Sold=1&LH_Complete=1", "eBay sold");
+  html += a("https://www.ebay.com/sch/i.html?_nkw=" + encodeURIComponent(q), "eBay listings");
+  if (v.price && /Cardmarket/.test(v.price.src)) html += a("https://www.cardmarket.com/en/Pokemon/Products/Search?searchString=" + encodeURIComponent(name), "Cardmarket");
+  if (m.lang !== "en") html += a("https://www.pricecharting.com/search-products?type=prices&q=" + encodeURIComponent(name + " " + m.localId + " " + LANGS[m.lang].word), "PriceCharting");
+  return html;
+}
+function renderLinks() {
+  if (!current) return;
+  if ($("cLinks")) $("cLinks").innerHTML = priceLinksHtml();
+  if ($("srcLinks")) $("srcLinks").innerHTML = priceLinksHtml();
 }
 
 /* ---------- buy / sell ---------- */
